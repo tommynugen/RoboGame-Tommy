@@ -683,7 +683,9 @@ stay locked while the Score calculator accepts edits, and it can be
 re-locked at any time before resetting. The timer state also shows as a
 chip in the Gamemaster's top status bar while running, paused, finished
 or unlocked for final counts, and goes out on `/game/teams` under
-`timer`. Control it via POST `/api/teams/timer` (`{"action": "start" |
+`timer`. The overhead camera's token count (Count tokens, Vision tab)
+freezes too at 0:00: new camera counts are ignored until you unlock final
+counts (then the camera feeds the score again) or reset the timer. Control it via POST `/api/teams/timer` (`{"action": "start" |
 "pause" | "reset" | "unlock_counts" | "lock_counts", "duration": ...}`).
 
 The **How to play** tab (`#howto`, `Alt+0`, also linked from the Teams
@@ -698,6 +700,11 @@ duration parsing, start/pause/resume/reset lifecycle, score freezing at
 0:00, unlock/re-lock for final count entry with phone pick edits still
 blocked, `/api/teams/timer`, `/api/app` timer chip state, and `/howto`
 page content).
+
+Checked 2026-11-30: after joining with the camera token count (#53), tests
+(whole suite, 252 passed; new test that camera counts freeze at 0:00, feed
+again when unlocked, and resume after reset). The browser checks could not
+run here (no Playwright).
 
 ## The app's Gazebo tab
 
