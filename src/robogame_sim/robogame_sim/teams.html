@@ -88,6 +88,60 @@
                 max-width: 90vw; }
   #big .close { position: absolute; top: 12px; right: 16px; background: #fff;
                 color: #111; border-color: #bbb; }
+  /* Match timer card + big-screen clock overlay. */
+  .clock {
+    font-size: clamp(44px, 7vw, 72px); font-weight: 800; line-height: 1.05;
+    font-variant-numeric: tabular-nums; text-align: center; letter-spacing: 1px;
+    padding: 4px 0;
+  }
+  .clock.warn { color: var(--warn); }
+  .clock.bad { color: var(--bad); }
+  .pill {
+    font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 12px;
+    border: 1px solid var(--line); color: var(--muted);
+  }
+  .pill.good { color: var(--good); border-color: var(--good); }
+  .pill.warn { color: var(--warn); border-color: var(--warn); }
+  .pill.bad { color: var(--bad); border-color: var(--bad); }
+  .presets { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .presets button { padding: 3px 9px; font-size: 12px; }
+  .presets input { width: 76px; flex: 0 0 auto; text-align: center; }
+  .frozen-bar {
+    padding: 8px 12px; border-radius: 8px;
+    border: 1px solid var(--bad); color: var(--bad);
+    font-weight: 600; display: flex; justify-content: space-between;
+    align-items: center; gap: 8px; flex-wrap: wrap;
+  }
+  .frozen-bar.unlocked {
+    border-color: var(--warn); color: var(--warn);
+  }
+  #big-timer {
+    position: fixed; inset: 0; z-index: 50;
+    background: var(--bg); color: var(--ink);
+    display: flex; flex-direction: column; align-items: center;
+    justify-content: center; gap: 2.5vh; padding: 3vh 24px;
+  }
+  #big-timer .close { position: absolute; top: 12px; right: 16px; }
+  #big-timer .state { font-size: clamp(18px, 3vh, 34px); font-weight: 700;
+                      text-transform: uppercase; letter-spacing: 2px;
+                      color: var(--muted); }
+  #big-timer .state.good { color: var(--good); }
+  #big-timer .state.warn { color: var(--warn); }
+  #big-timer .state.bad { color: var(--bad); }
+  #big-timer .clock { font-size: clamp(76px, 24vh, 220px); padding: 0; }
+  #big-timer .controls { display: flex; gap: 12px; flex-wrap: wrap; }
+  #big-timer .controls button { font-size: clamp(15px, 2.2vh, 22px);
+                                padding: 10px 22px; }
+  #big-timer .board {
+    display: flex; flex-wrap: wrap; gap: 10px 18px; justify-content: center;
+    max-width: 92vw; font-size: clamp(16px, 2.6vh, 30px);
+  }
+  #big-timer .entry {
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: 10px; padding: 8px 16px; display: flex; gap: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+  #big-timer .entry strong { color: var(--accent); }
 </style>
 </head>
 <body>
@@ -105,14 +159,46 @@
       on Public link. A team can scan again to change its name or points.</p>
   </section>
   <div class="side">
+  <section id="timer-card">
+    <div class="row" style="justify-content: space-between">
+      <div class="row">
+        <h2>Match timer</h2>
+        <span class="pill" id="timer-pill">Ready</span>
+      </div>
+      <div class="row">
+        <button type="button" id="t-mute" aria-pressed="false"
+          title="Mute or unmute countdown ticks and the 0:00 buzzer">Sound: On</button>
+        <button id="show-timer">Big screen</button>
+      </div>
+    </div>
+    <div class="clock" id="clock" aria-live="off">2:00</div>
+    <div class="row" style="justify-content: center">
+      <button class="primary" id="t-start">Start</button>
+      <button id="t-pause">Pause</button>
+      <button id="t-reset">Reset</button>
+    </div>
+    <form class="presets" id="t-len-form" style="justify-content: center">
+      <span style="color: var(--muted); font-size: 13px">Length:</span>
+      <button type="button" data-dur="60">1:00</button>
+      <button type="button" data-dur="120">2:00</button>
+      <button type="button" data-dur="180">3:00</button>
+      <button type="button" data-dur="300">5:00</button>
+      <input id="t-dur" aria-label="Match length (mm:ss or seconds)" placeholder="2:00">
+      <button type="submit">Set</button>
+    </form>
+    <p id="timer-note"></p>
+  </section>
   <section>
     <div class="row" style="justify-content: space-between">
       <h2>Rules</h2>
-      <label class="inline">Ruleset
-        <select id="ruleset" aria-label="Ruleset">
-          <option value="V1">V1: points per token</option>
-          <option value="V2">V2: zone multipliers</option>
-        </select></label>
+      <div class="row">
+        <label class="inline">Ruleset
+          <select id="ruleset" aria-label="Ruleset">
+            <option value="V1">V1: points per token</option>
+            <option value="V2">V2: zone multipliers</option>
+          </select></label>
+        <button type="button" id="open-howto">How to play</button>
+      </div>
     </div>
     <div id="v1-rules">
       <form class="row" id="tokens-form">
@@ -136,13 +222,23 @@
   </section>
   <section>
     <div class="row" style="justify-content: space-between">
-      <h2>Score calculator</h2>
+      <div class="row">
+        <h2>Score calculator</h2>
+        <span class="pill bad hidden" id="frozen-pill">Scores frozen</span>
+      </div>
       <button id="calc-clear">Clear tokens</button>
     </div>
     <label class="row"><input type="checkbox" id="calc-camera">
       Count from the overhead camera (Vision tab, Count tokens)</label>
-    <p>Tokens of each colour in each zone. Scores update as you type. Typing
-      a count switches the camera off, so you can always override it.</p>
+        <div class="frozen-bar hidden" id="frozen-bar">
+      <span id="frozen-text">Time's up — scores are frozen. Unlock to enter final counts, or reset the timer.</span>
+      <div class="row">
+        <button type="button" id="frozen-unlock" aria-pressed="false">Unlock to enter final counts</button>
+        <button type="button" id="frozen-reset">Reset timer</button>
+      </div>
+    </div>
+    <p>Tokens of each colour in each zone. Scores update as you type.
+      Typing a count switches the camera off, so you can always override it.</p>
     <div class="wide"><table id="calc"></table></div>
     <p id="calc-note"></p>
   </section>
@@ -170,6 +266,19 @@
   <div class="u"></div>
   <div class="names"></div>
 </div>
+<div id="big-timer" class="hidden" role="dialog" aria-label="Match timer">
+  <button class="close" id="big-timer-close">Close (Esc)</button>
+  <div class="state" id="bt-state">Ready</div>
+  <div class="clock" id="bt-clock">2:00</div>
+  <div class="controls">
+    <button class="primary" id="bt-start">Start</button>
+    <button id="bt-pause">Pause</button>
+    <button id="bt-reset">Reset</button>
+    <button type="button" id="bt-unlock" class="hidden" aria-pressed="false">Unlock to enter final counts</button>
+    <button type="button" id="bt-mute" aria-pressed="false">Sound: On</button>
+  </div>
+  <div class="board" id="bt-board"></div>
+</div>
 <script src="dialogs.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
@@ -181,6 +290,237 @@ let busy = false;  // a Public link switch is on its way
 let hidePicks = false;
 try { hidePicks = localStorage.getItem("teams.hide") === "1"; } catch (e) {}
 const MASK = "•••";
+// Local smooth tick synced to server timer state.
+let timerSync = {
+  state: "ready", remaining: 120, duration: 120,
+  frozen: false, counts_unlocked: false, at: performance.now(),
+};
+let zeroPolled = false;
+
+// Web Audio countdown ticks (last 3 s) and time-up buzzer at 0:00.
+// AudioContext is armed on the Start click to satisfy browser autoplay rules.
+const MUTE_KEY = "teams.timerMuted";
+let timerMuted = false;
+try { timerMuted = localStorage.getItem(MUTE_KEY) === "1"; } catch (e) {}
+let audioCtx = null;
+let lastTickWhole = null;
+let buzzedForFinish = false;
+let prevTimerState = null;
+
+function armAudio() {
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return null;
+    if (!audioCtx) audioCtx = new Ctx();
+    if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
+    return audioCtx;
+  } catch (e) {
+    return null;
+  }
+}
+
+function playTick() {
+  if (timerMuted) return;
+  const ctx = armAudio();
+  if (!ctx || ctx.state !== "running") return;
+  const now = ctx.currentTime;
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = "sine";
+  osc.frequency.setValueAtTime(880, now);
+  gain.gain.setValueAtTime(0.001, now);
+  gain.gain.exponentialRampToValueAtTime(0.18, now + 0.01);
+  gain.gain.exponentialRampToValueAtTime(0.001, now + 0.085);
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+  osc.start(now);
+  osc.stop(now + 0.09);
+}
+
+function playBuzzer() {
+  if (timerMuted) return;
+  const ctx = armAudio();
+  if (!ctx || ctx.state !== "running") return;
+  const now = ctx.currentTime;
+  const filter = ctx.createBiquadFilter();
+  filter.type = "lowpass";
+  filter.frequency.setValueAtTime(1400, now);
+  const gain = ctx.createGain();
+  gain.gain.setValueAtTime(0.001, now);
+  gain.gain.linearRampToValueAtTime(0.22, now + 0.02);
+  gain.gain.setValueAtTime(0.22, now + 0.58);
+  gain.gain.exponentialRampToValueAtTime(0.001, now + 0.72);
+  filter.connect(gain);
+  gain.connect(ctx.destination);
+  for (const freq of [220, 293.66]) {
+    const osc = ctx.createOscillator();
+    osc.type = "sawtooth";
+    osc.frequency.setValueAtTime(freq, now);
+    osc.connect(filter);
+    osc.start(now);
+    osc.stop(now + 0.74);
+  }
+}
+
+function paintMute() {
+  const label = timerMuted ? "Sound: Muted" : "Sound: On";
+  for (const id of ["t-mute", "bt-mute"]) {
+    $(id).textContent = label;
+    $(id).setAttribute("aria-pressed", String(timerMuted));
+  }
+}
+
+function toggleMute() {
+  timerMuted = !timerMuted;
+  try { localStorage.setItem(MUTE_KEY, timerMuted ? "1" : "0"); } catch (e) {}
+  if (!timerMuted) armAudio();
+  paintMute();
+}
+
+function formatClock(seconds) {
+  const whole = seconds > 0 ? Math.ceil(seconds) : 0;
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
+}
+
+function currentRemaining() {
+  if (timerSync.state !== "running") return timerSync.remaining;
+  const elapsed = (performance.now() - timerSync.at) / 1000;
+  return Math.max(0, timerSync.remaining - elapsed);
+}
+
+function paintClock() {
+  const left = currentRemaining();
+  const text = formatClock(left);
+  const look = timerSync.state === "finished" || left === 0 ? "bad"
+    : (timerSync.state === "running" && left <= 15) ? "warn" : "";
+  for (const id of ["clock", "bt-clock"]) {
+    const el = $(id);
+    el.textContent = text;
+    el.className = `clock ${look}`;
+  }
+  if (timerSync.state === "running") {
+    const whole = left > 0 ? Math.ceil(left) : 0;
+    if (whole > 0 && whole <= 3 && lastTickWhole !== null && whole < lastTickWhole) {
+      playTick();
+    }
+    if (whole === 0 && !buzzedForFinish) {
+      buzzedForFinish = true;
+      playBuzzer();
+    }
+    lastTickWhole = whole;
+    if (left <= 0 && !zeroPolled) {
+      zeroPolled = true;
+      call("/api/teams").then(paint).catch(() => {});
+    }
+  }
+}
+
+function paintTimer(state) {
+  const t = state.timer || {
+    state: "ready", remaining: 120, duration: 120,
+    frozen: false, counts_unlocked: false,
+  };
+  timerSync = { ...t, at: performance.now() };
+  if (t.state === "running") {
+    buzzedForFinish = false;
+    if (prevTimerState !== "running") {
+      lastTickWhole = t.remaining > 0 ? Math.ceil(t.remaining) : 0;
+    }
+  } else if (t.state === "finished") {
+    if (prevTimerState === "running" && !buzzedForFinish) {
+      buzzedForFinish = true;
+      playBuzzer();
+    }
+    lastTickWhole = null;
+  } else {
+    buzzedForFinish = false;
+    lastTickWhole = null;
+  }
+  prevTimerState = t.state;
+  if (t.state !== "running") zeroPolled = false;
+  paintClock();
+  paintMute();
+
+  const frozen = !!t.frozen;
+  const unlocked = frozen && !!t.counts_unlocked;
+  const labels = {
+    ready: ["Ready", ""],
+    running: ["Running", "good"],
+    paused: ["Paused", "warn"],
+    finished: unlocked
+      ? ["Time's up — editing final counts", "warn"]
+      : ["Time's up — scores frozen", "bad"],
+  };
+  const [label, look] = labels[t.state] || ["Ready", ""];
+  $("timer-pill").textContent = label;
+  $("timer-pill").className = `pill ${look}`;
+  $("bt-state").textContent = label;
+  $("bt-state").className = `state ${look}`;
+
+  const startLabel = t.state === "paused" ? "Resume" : "Start";
+  for (const id of ["t-start", "bt-start"]) {
+    $(id).textContent = startLabel;
+    $(id).disabled = t.state === "running" || t.state === "finished";
+  }
+  for (const id of ["t-pause", "bt-pause"]) {
+    $(id).disabled = t.state !== "running";
+  }
+  for (const id of ["t-reset", "bt-reset"]) {
+    $(id).disabled = t.state === "ready" && Math.abs(t.remaining - t.duration) < 0.1;
+  }
+  if (document.activeElement !== $("t-dur")) {
+    $("t-dur").value = formatClock(t.duration);
+  }
+  $("frozen-pill").classList.toggle("hidden", !frozen);
+  $("frozen-pill").textContent = unlocked ? "Editing final counts" : "Scores frozen";
+  $("frozen-pill").className = `pill ${unlocked ? "warn" : "bad"}${frozen ? "" : " hidden"}`;
+  $("frozen-bar").classList.toggle("hidden", !frozen);
+  $("frozen-bar").classList.toggle("unlocked", unlocked);
+  $("frozen-text").textContent = unlocked
+    ? "Time's up (0:00) — editing final counts. Phone picks stay locked."
+    : "Time's up — scores are frozen. Unlock to enter final counts, or reset the timer.";
+  const unlockLabel = unlocked ? "Lock final counts" : "Unlock to enter final counts";
+  for (const id of ["frozen-unlock", "bt-unlock"]) {
+    $(id).textContent = unlockLabel;
+    $(id).setAttribute("aria-pressed", String(unlocked));
+  }
+  $("bt-unlock").classList.toggle("hidden", !frozen);
+  const calcLocked = frozen && !unlocked;
+  $("calc-clear").disabled = calcLocked;
+  for (const input of $("calc").querySelectorAll("input")) {
+    input.disabled = calcLocked;
+  }
+
+  // Big-screen scoreboard.
+  const entries = state.teams.map((team) => {
+    const box = document.createElement("div");
+    box.className = "entry";
+    const name = document.createElement("span");
+    name.textContent = team.name;
+    const score = document.createElement("strong");
+    score.textContent = hidePicks ? MASK : (team.score ?? "–");
+    box.append(name, score);
+    return box;
+  });
+  $("bt-board").replaceChildren(...entries);
+}
+
+async function sendTimer(body) {
+  try {
+    paint(await call("/api/teams/timer", body));
+    $("timer-note").textContent = "";
+    $("timer-note").className = "";
+  } catch (error) {
+    $("timer-note").textContent = error.message;
+    $("timer-note").className = "bad";
+  }
+}
+
+function showBigTimer(on) {
+  $("big-timer").classList.toggle("hidden", !on);
+  if (on && $("big-timer").requestFullscreen) $("big-timer").requestFullscreen().catch(() => {});
+  if (!on && document.fullscreenElement === $("big-timer")) document.exitFullscreen().catch(() => {});
+}
 
 async function call(path, body) {
   const reply = await fetch(path, {
@@ -225,6 +565,7 @@ function paint(state) {
   }
   if (!typing("v2-colours")) $("v2-colours").value = state.v2_colours.join(", ");
   paintCalc(state);
+  paintTimer(state);
   paintBig(state);
   $("hide").textContent = hidePicks ? "Show picks" : "Hide picks";
   $("hide").setAttribute("aria-pressed", String(hidePicks));
@@ -439,12 +780,53 @@ $("hide").addEventListener("click", () => {
 });
 $("show-qr").addEventListener("click", () => showBig(true));
 $("big").addEventListener("click", () => showBig(false));
+$("show-timer").addEventListener("click", () => { armAudio(); showBigTimer(true); });
+$("big-timer-close").addEventListener("click", () => showBigTimer(false));
+$("t-start").addEventListener("click", () => { armAudio(); sendTimer({ action: "start" }); });
+$("t-pause").addEventListener("click", () => sendTimer({ action: "pause" }));
+$("t-reset").addEventListener("click", () => sendTimer({ action: "reset" }));
+$("t-mute").addEventListener("click", toggleMute);
+$("bt-start").addEventListener("click", () => { armAudio(); sendTimer({ action: "start" }); });
+$("bt-pause").addEventListener("click", () => sendTimer({ action: "pause" }));
+$("bt-reset").addEventListener("click", () => sendTimer({ action: "reset" }));
+$("bt-mute").addEventListener("click", toggleMute);
+const toggleUnlock = () => sendTimer({
+  action: timerSync.counts_unlocked ? "lock_counts" : "unlock_counts",
+});
+$("frozen-unlock").addEventListener("click", toggleUnlock);
+$("bt-unlock").addEventListener("click", toggleUnlock);
+$("frozen-reset").addEventListener("click", () => sendTimer({ action: "reset" }));
+window.addEventListener("storage", (event) => {
+  if (event.key === MUTE_KEY) {
+    timerMuted = event.newValue === "1";
+    paintMute();
+  }
+});
+for (const btn of document.querySelectorAll("#t-len-form button[data-dur]")) {
+  btn.addEventListener("click", () => sendTimer({ duration: Number(btn.dataset.dur) }));
+}
+$("t-len-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  sendTimer({ duration: $("t-dur").value });
+  $("t-dur").blur();
+});
+$("open-howto").addEventListener("click", () => {
+  if (window.top && window.top !== window) window.top.location.hash = "howto";
+  else location.href = "/howto";
+});
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape") showBig(false);
+  if (event.key === "Escape") {
+    showBig(false);
+    showBigTimer(false);
+  }
 });
 document.addEventListener("fullscreenchange", () => {
-  if (!document.fullscreenElement) $("big").classList.add("hidden");
+  if (!document.fullscreenElement) {
+    $("big").classList.add("hidden");
+    $("big-timer").classList.add("hidden");
+  }
 });
+setInterval(paintClock, 100);
 poll();
 </script>
 </body>

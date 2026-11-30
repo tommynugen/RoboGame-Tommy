@@ -43,6 +43,8 @@ PAGES = {
               "arena computer, over its network."),
     "gazebo": ("gazebo.html", "The Gazebo tab shows the sim that Gazebo "
                "runs on the arena computer."),
+    "howto": ("howto.html", "How to play syncs the live ruleset and match "
+              "length from the Gamemaster app on the arena computer."),
 }
 
 # Put first in an off tab's page: its calls to the app get an answer that

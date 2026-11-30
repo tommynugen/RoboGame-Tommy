@@ -132,7 +132,9 @@
   <a href="#upkeep" data-tab="upkeep" title="Upkeep (Alt+7)">Upkeep</a>
   <a href="#teams" data-tab="teams" title="Teams (Alt+8)">Teams</a>
   <a href="#gazebo" data-tab="gazebo" title="Gazebo (Alt+9)">Gazebo</a>
+  <a href="#howto" data-tab="howto" title="How to play (Alt+0)">How to play</a>
   <div id="status" aria-live="polite">
+    <button class="chip" id="timer" data-go="teams" hidden>Match</button>
     <button class="chip" id="ros" data-go="console">ROS</button>
     <button class="chip" id="sim" data-go="editor">Sim</button>
     <button class="chip" id="bridge" data-go="console" hidden>Bridge</button>
@@ -249,7 +251,8 @@ function go(tab) {
 
 function keys(event) {
   if (!event.altKey || event.ctrlKey || event.metaKey) return;
-  const link = links[Number(event.key) - 1];
+  const index = event.key === "0" ? 9 : Number(event.key) - 1;
+  const link = links[index];
   if (link) {
     event.preventDefault();
     go(link.dataset.tab);
@@ -285,6 +288,25 @@ function paintErrors() {
 }
 
 function paint(app) {
+  const timer = app.timer;
+  const showTimer = timer && timer.state !== "ready";
+  document.getElementById("timer").hidden = !showTimer;
+  if (showTimer) {
+    const secs = timer.remaining > 0 ? Math.ceil(timer.remaining) : 0;
+    const clock = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`;
+    const unlocked = timer.state === "finished" && !!timer.counts_unlocked;
+    const label = unlocked ? "Editing final counts"
+      : timer.state === "finished" ? "Time's up"
+      : timer.state === "paused" ? `Paused ${clock}` : `Match ${clock}`;
+    const look = unlocked ? "warn"
+      : timer.state === "finished" ? "bad"
+      : (timer.state === "paused" || secs <= 15) ? "warn" : "good";
+    chip("timer", label, look,
+         unlocked ? "Match time is up (0:00); final counts are unlocked for editing."
+         : timer.frozen ? "Match time is up; scores are frozen. Open Teams to unlock final counts or reset."
+         : "Match timer. Open the Teams tab to control it.");
+  }
+
   chip("ros", app.console ? "ROS" : "No ROS", app.console ? "good" : "bad",
        app.console ? "ROS is sourced: the robot console sees the robots."
        : "ROS is not sourced: only the arena editor works.");

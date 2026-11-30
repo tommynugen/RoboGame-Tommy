@@ -665,6 +665,40 @@ missing `cloudflared` is reported), and the tab and the sign-up page in
 headless Chromium without ROS. Not yet run with the real `cloudflared`
 or a phone on mobile data.
 
+### Match timer and How-to-play screen
+
+The Teams tab includes a **Match timer** with Start, Pause and Reset
+controls, a configurable match length (default 2:00, presets 1:00 to
+5:00 or custom `mm:ss` / seconds from 10 s to 60 min, kept in
+`teams.json`), a Web Audio countdown tick for the last 3 seconds and
+time-up buzzer at 0:00 (armed on Start, with a **Sound: On / Muted**
+toggle saved in browser `localStorage`), and a **Big screen**
+full-screen clock and scoreboard view (`Esc` to close). When the
+countdown reaches 0:00, scores freeze: the Score calculator locks,
+`/api/teams/counts` refuses edits, and phone sign-up pick edits are
+blocked until the timer is reset. To count tokens by hand after the
+buzzer, toggle **Unlock to enter final counts** in the frozen banner
+(or in the Big screen overlay): the clock stays at 0:00 and phone picks
+stay locked while the Score calculator accepts edits, and it can be
+re-locked at any time before resetting. The timer state also shows as a
+chip in the Gamemaster's top status bar while running, paused, finished
+or unlocked for final counts, and goes out on `/game/teams` under
+`timer`. Control it via POST `/api/teams/timer` (`{"action": "start" |
+"pause" | "reset" | "unlock_counts" | "lock_counts", "duration": ...}`).
+
+The **How to play** tab (`#howto`, `Alt+0`, also linked from the Teams
+tab's Rules card) gives short, visitor-friendly instructions for both V1
+and V2 rulesets: the goal, PS4/PS5 robot controls, how tokens score
+(`token value x zone multiplier` in V2, points per colour in V1), and
+the live match length from the Teams tab. Its **Big screen** button
+expands the guide for a projector or TV (`Esc` to exit).
+
+Checked 2026-11-28: tests (`test_teams.py` and `test_shared_gamemaster.py`:
+duration parsing, start/pause/resume/reset lifecycle, score freezing at
+0:00, unlock/re-lock for final count entry with phone pick edits still
+blocked, `/api/teams/timer`, `/api/app` timer chip state, and `/howto`
+page content).
+
 ## The app's Gazebo tab
 
 The Gazebo tab, last of the Gamemaster's tabs, shows the running Gazebo

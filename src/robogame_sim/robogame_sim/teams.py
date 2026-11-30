@@ -66,10 +66,59 @@ ZONES = ["1", "2", "3"]
 DECOY, DOUBLE = -1, 2  # V2 token worths; any other colour is worth 1
 MAX_MULTIPLIER = 10  # a multiplier choice is -10 to 10
 MAX_COUNT = 99  # tokens of one colour in one zone, at most
+DEFAULT_MATCH_SECONDS = 120  # 2:00 match length by default
+MIN_MATCH_SECONDS = 10
+MAX_MATCH_SECONDS = 3600
 COLOUR = re.compile(r"^[a-z]{3,20}$")  # a CSS colour name
 HTML = "text/html; charset=utf-8"
 # The address cloudflared prints once its quick tunnel is up.
 TUNNEL_URL = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
+
+
+def parse_duration(given, strict=False):
+    """Match length in whole seconds, from a number or text like '2:00',
+    '90s', or '3m'. Bad values raise ValueError if strict, else the
+    default comes back."""
+    try:
+        if isinstance(given, bool) or given is None:
+            raise ValueError("give a match length")
+        if isinstance(given, (int, float)):
+            seconds = int(round(given))
+        elif isinstance(given, str):
+            text = given.strip().lower()
+            if not text:
+                raise ValueError("give a match length")
+            if ":" in text:
+                parts = text.split(":")
+                if len(parts) != 2:
+                    raise ValueError("use mm:ss, like 2:00")
+                minutes, secs = int(parts[0]), int(parts[1])
+                if minutes < 0 or not 0 <= secs < 60:
+                    raise ValueError("use mm:ss, like 2:00")
+                seconds = minutes * 60 + secs
+            elif text.endswith("m"):
+                seconds = int(round(float(text[:-1].strip()) * 60))
+            elif text.endswith("s"):
+                seconds = int(round(float(text[:-1].strip())))
+            else:
+                seconds = int(text)
+        else:
+            raise ValueError("give a match length in seconds or mm:ss")
+        if not MIN_MATCH_SECONDS <= seconds <= MAX_MATCH_SECONDS:
+            raise ValueError(
+                f"match length must be {MIN_MATCH_SECONDS} s to "
+                f"{MAX_MATCH_SECONDS // 60} min")
+        return seconds
+    except ValueError:
+        if strict:
+            raise
+        return DEFAULT_MATCH_SECONDS
+
+
+def format_clock(seconds):
+    """Whole seconds as M:SS, rounded up so 0:00 only shows when time is up."""
+    whole = max(0, int(seconds + 0.9999)) if seconds > 0 else 0
+    return f"{whole // 60}:{whole % 60:02d}"
 
 
 def parse_multipliers(given, strict=False):
@@ -185,11 +234,13 @@ class Teams:
     path is the JSON file they are kept in, or None to keep them in
     memory only."""
 
-    def __init__(self, book=None, path=None, port=PORT, host=None):
+    def __init__(self, book=None, path=None, port=PORT, host=None,
+                 clock=time.monotonic):
         self.book = book
         self.path = path
         self.port = port
         self.host = host
+        self._clock = clock
         self.lock = threading.Lock()
         self.tokens = list(TOKENS)
         self.ruleset = "V1"
@@ -201,6 +252,14 @@ class Teams:
         self.counts_from = "manual"
         # id: {"name", "points" (V1), "picks" (V2), "updated"}
         self.teams = {}
+        # Match timer: configurable length, start/pause/reset, freezes scores
+        # when time runs out.
+        self.match_duration = DEFAULT_MATCH_SECONDS
+        self._timer_state = "ready"  # ready | running | paused | finished
+        self._timer_remaining = float(DEFAULT_MATCH_SECONDS)
+        self._timer_end = None
+        self._frozen_scores = None  # {team_id: score} while finished
+        self._counts_unlocked = False  # referee final-count entry at 0:00
         self.publish = None
         self.server = None
         self.error = None
@@ -234,6 +293,9 @@ class Teams:
                 saved.get("v2_colours", V2_COLOURS))
             self.counts = parse_counts(saved.get("counts", {}),
                                        self.all_colours())
+            self.match_duration = parse_duration(
+                saved.get("match_duration", DEFAULT_MATCH_SECONDS))
+            self._timer_remaining = float(self.match_duration)
             self.teams = {key: team for key, team in
                           saved.get("teams", {}).items()
                           if isinstance(team, dict) and "name" in team}
@@ -248,22 +310,148 @@ class Teams:
                 json.dump({"tokens": self.tokens, "ruleset": self.ruleset,
                            "multipliers": self.multipliers,
                            "v2_colours": self.v2_colours,
+                           "match_duration": self.match_duration,
                            "counts": self.counts, "teams": self.teams},
                           file, indent=1)
         if self.publish is not None:
             self.publish(json.dumps(self.message()))
 
     def message(self):
+        self._sync_timer()
         return {"tokens": list(self.tokens), "ruleset": self.ruleset,
                 "colours": self.colours(), "zones": list(ZONES),
                 "multipliers": list(self.multipliers),
                 "counts": self.counts, "counts_from": self.counts_from,
+                "timer": self._timer_snapshot(),
                 "teams": [{"name": team["name"],
                            "points": dict(team.get("points", {})),
                            "picks": team.get("picks"),
-                           "score": self.score(team),
+                           "score": self.score(team, key),
                            "updated": team["updated"]}
-                          for team in self.listed()]}
+                          for key, team in
+                          sorted(self.teams.items(),
+                                 key=lambda kv: kv[1]["updated"])]}
+
+    # Match timer
+
+    def _sync_timer(self):
+        """Advances a running match timer and freezes scores when time is up.
+        Called with self.lock held. Returns True on the transition to finished."""
+        if self._timer_state != "running":
+            return False
+        left = self._timer_end - self._clock()
+        if left > 0:
+            self._timer_remaining = left
+            return False
+        self._timer_remaining = 0.0
+        self._timer_end = None
+        self._timer_state = "finished"
+        self._counts_unlocked = False
+        self._frozen_scores = {
+            key: self._compute_score(team)
+            for key, team in self.teams.items()
+        }
+        return True
+
+    def _timer_snapshot(self):
+        return {
+            "duration": self.match_duration,
+            "remaining": round(self._timer_remaining, 2),
+            "state": self._timer_state,
+            "frozen": self._timer_state == "finished",
+            "counts_unlocked": (
+                self._timer_state == "finished" and self._counts_unlocked
+            ),
+        }
+
+    def timer_state(self):
+        """Compact timer status for the Gamemaster shell's status bar."""
+        with self.lock:
+            finished = self._sync_timer()
+            snap = self._timer_snapshot()
+            if finished and self.publish is not None:
+                self.publish(json.dumps(self.message()))
+        if finished:
+            self.say("Match time is up; scores are frozen.")
+        return snap
+
+    def set_timer(self, body):
+        """Controls the match timer: {"action": "start"|"pause"|"reset",
+        "duration": seconds or "mm:ss"}, either or both."""
+        if not isinstance(body, dict):
+            raise ValueError("send a JSON object")
+        log_note = None
+        with self.lock:
+            finished = self._sync_timer()
+            if "duration" in body and body["duration"] is not None:
+                duration = parse_duration(body["duration"], strict=True)
+                self.match_duration = duration
+                if self._timer_state == "ready":
+                    self._timer_remaining = float(duration)
+                log_note = f"Match length set to {format_clock(duration)}."
+                self.save()
+            action = body.get("action")
+            if action is not None:
+                if action == "start":
+                    if self._timer_state == "finished":
+                        raise ValueError(
+                            "time is up — reset the timer to start a new match")
+                    if self._timer_state in ("ready", "paused"):
+                        self._timer_state = "running"
+                        self._timer_end = self._clock() + self._timer_remaining
+                        log_note = ("Match timer started "
+                                    f"({format_clock(self._timer_remaining)}).")
+                        if self.publish is not None:
+                            self.publish(json.dumps(self.message()))
+                elif action == "pause":
+                    if self._timer_state == "running":
+                        self._timer_remaining = max(
+                            0.0, self._timer_end - self._clock())
+                        self._timer_end = None
+                        self._timer_state = "paused"
+                        log_note = ("Match timer paused "
+                                    f"({format_clock(self._timer_remaining)} left).")
+                        if self.publish is not None:
+                            self.publish(json.dumps(self.message()))
+                elif action == "reset":
+                    self._timer_state = "ready"
+                    self._timer_remaining = float(self.match_duration)
+                    self._timer_end = None
+                    self._frozen_scores = None
+                    self._counts_unlocked = False
+                    log_note = ("Match timer reset "
+                                f"({format_clock(self.match_duration)}).")
+                    if self.publish is not None:
+                        self.publish(json.dumps(self.message()))
+                elif action == "unlock_counts":
+                    if self._timer_state != "finished":
+                        raise ValueError(
+                            "counts are only locked after time is up")
+                    self._counts_unlocked = True
+                    log_note = (
+                        "Final count entry unlocked (clock stays at 0:00).")
+                    if self.publish is not None:
+                        self.publish(json.dumps(self.message()))
+                elif action == "lock_counts":
+                    if self._timer_state != "finished":
+                        raise ValueError(
+                            "counts are only locked after time is up")
+                    self._counts_unlocked = False
+                    self._frozen_scores = {
+                        key: self._compute_score(team)
+                        for key, team in self.teams.items()
+                    }
+                    log_note = "Final counts re-locked."
+                    if self.publish is not None:
+                        self.publish(json.dumps(self.message()))
+                else:
+                    raise ValueError(
+                        "action should be start, pause, reset, unlock_counts "
+                        "or lock_counts")
+        if finished:
+            self.say("Match time is up; scores are frozen.")
+        if log_note:
+            self.say(log_note)
 
     # Rules and scores
 
@@ -275,9 +463,9 @@ class Teams:
         return self.tokens + [c for c in self.v2_colours
                               if c not in self.tokens]
 
-    def score(self, team):
-        """The team's score from the tokens in the zones, by the ruleset
-        in use; None for a team with no V2 picks under V2."""
+    def _compute_score(self, team):
+        """Live score from the tokens in the zones, by the ruleset in use;
+        None for a team with no V2 picks under V2."""
         total = 0
         if self.ruleset == "V1":
             points = team.get("points", {})
@@ -297,6 +485,18 @@ class Teams:
                     DOUBLE if colour == picks["double"] else 1
                 total += count * worth * multiplier
         return total
+
+    def score(self, team, key=None):
+        """The team's score, frozen once match time runs out until reset."""
+        if self._frozen_scores is not None:
+            if key is None:
+                for k, candidate in self.teams.items():
+                    if candidate is team:
+                        key = k
+                        break
+            if key in self._frozen_scores:
+                return self._frozen_scores[key]
+        return self._compute_score(team)
 
     def check_picks(self, given):
         """A V2 team's picks from a phone: {"zones": [three multipliers],
@@ -358,14 +558,34 @@ class Teams:
 
     def set_counts(self, counts):
         """The tokens in each zone, from the score calculator: {zone:
-        {colour: count}}."""
+        {colour: count}}. Blocked once match time is up until unlocked for
+        final counts or reset."""
+        finished = False
         with self.lock:
-            self.counts = parse_counts(counts, self.all_colours(),
-                                       strict=True)
-            if self.counts_from == "camera":
-                self.counts_from = "manual"
-                self.say("Counts typed by hand; the camera count is off")
-            self.save()
+            finished = self._sync_timer()
+            if self._timer_state == "finished" and not self._counts_unlocked:
+                if finished and self.publish is not None:
+                    self.publish(json.dumps(self.message()))
+                blocked = True
+            else:
+                blocked = False
+                self.counts = parse_counts(counts, self.all_colours(),
+                                           strict=True)
+                if self.counts_from == "camera":
+                    self.counts_from = "manual"
+                    self.say("Counts typed by hand; the camera count is off")
+                if self._timer_state == "finished":
+                    self._frozen_scores = {
+                        key: self._compute_score(team)
+                        for key, team in self.teams.items()
+                    }
+                self.save()
+        if finished:
+            self.say("Match time is up; scores are frozen.")
+        if blocked:
+            raise ValueError(
+                "time is up — unlock final counts or reset the match timer "
+                "to change scores")
 
     def set_counts_from(self, source):
         """"camera" lets the Vision tab's token count replace the counts;
@@ -384,9 +604,17 @@ class Teams:
         with self.lock:
             if self.counts_from != "camera":
                 return
+            self._sync_timer()
+            if self._timer_state == "finished" and not self._counts_unlocked:
+                return  # time is up: the camera cannot change the scores
             clean = parse_counts(counts, self.all_colours())
             if clean != self.counts:
                 self.counts = clean
+                if self._timer_state == "finished":
+                    self._frozen_scores = {
+                        key: self._compute_score(team)
+                        for key, team in self.teams.items()
+                    }
 
     def listed(self):
         return sorted(self.teams.values(), key=lambda t: t["updated"])
@@ -415,33 +643,47 @@ class Teams:
             raise ValueError("give the team a name")
         if len(name) > MAX_NAME:
             raise ValueError(f"keep the name to {MAX_NAME} letters")
+        finished = False
+        blocked = False
         with self.lock:
-            key = body.get("id")
-            if key not in self.teams:
-                key = None
-            old = self.teams.get(key, {})
-            points = dict(old.get("points", {}))
-            picks = old.get("picks")
-            if self.ruleset == "V2":
-                picks = self.check_picks(body.get("picks"))
+            finished = self._sync_timer()
+            if self._timer_state == "finished":
+                if finished and self.publish is not None:
+                    self.publish(json.dumps(self.message()))
+                blocked = True
             else:
-                points = self.check_points(body.get("points"))
-            for other_key, other in self.teams.items():
-                if other_key != key and \
-                        other["name"].casefold() == name.casefold():
-                    raise ValueError(f"{other['name']} is taken; "
-                                     "pick another name")
-            if key is None:
-                if len(self.teams) >= MAX_TEAMS:
-                    raise ValueError("the game is full")
-                key = secrets.token_hex(4)
-                verb = "signed up"
-            else:
-                verb = "changed"
-            team = {"name": name, "points": points, "picks": picks,
-                    "updated": time.time()}
-            self.teams[key] = team
-            self.save()
+                key = body.get("id")
+                if key not in self.teams:
+                    key = None
+                old = self.teams.get(key, {})
+                points = dict(old.get("points", {}))
+                picks = old.get("picks")
+                if self.ruleset == "V2":
+                    picks = self.check_picks(body.get("picks"))
+                else:
+                    points = self.check_points(body.get("points"))
+                for other_key, other in self.teams.items():
+                    if other_key != key and \
+                            other["name"].casefold() == name.casefold():
+                        raise ValueError(f"{other['name']} is taken; "
+                                         "pick another name")
+                if key is None:
+                    if len(self.teams) >= MAX_TEAMS:
+                        raise ValueError("the game is full")
+                    key = secrets.token_hex(4)
+                    verb = "signed up"
+                else:
+                    verb = "changed"
+                team = {"name": name, "points": points, "picks": picks,
+                        "updated": time.time()}
+                self.teams[key] = team
+                self.save()
+        if finished:
+            self.say("Match time is up; scores are frozen.")
+        if blocked:
+            raise ValueError(
+                "time is up — team picks are locked until the match timer "
+                "is reset")
         if self.ruleset == "V2":
             self.say(f"Team {name} {verb}: zones " + ", ".join(
                 f"{m}x" for m in picks["zones"]) +
@@ -499,12 +741,16 @@ class Teams:
             team = self.teams.pop(key, None)
             if team is None:
                 raise ValueError("no such team")
+            if self._frozen_scores is not None:
+                self._frozen_scores.pop(key, None)
             self.save()
         self.say(f"Team {team['name']} removed.")
 
     def clear(self):
         with self.lock:
             self.teams.clear()
+            if self._frozen_scores is not None:
+                self._frozen_scores.clear()
             self.save()
         self.say("All teams removed.")
 
@@ -581,24 +827,31 @@ class Teams:
 
     def state(self):
         with self.lock:
-            return {"url": self.url(), "lan_url": self.lan_url(),
-                    "public": self.tunnel is not None,
-                    "public_up": bool(self.public),
-                    "public_note": self.public_note,
-                    "tokens": list(self.tokens),
-                    "ruleset": self.ruleset, "rulesets": list(RULESETS),
-                    "multipliers": list(self.multipliers),
-                    "v2_colours": list(self.v2_colours),
-                    "colours": self.colours(), "zones": list(ZONES),
-                    "counts": self.counts, "max_count": MAX_COUNT,
-                    "counts_from": self.counts_from,
-                    "teams": [{"id": key, **team,
-                               "score": self.score(team)}
-                              for key, team in
-                              sorted(self.teams.items(),
-                                     key=lambda kv: kv[1]["updated"])],
-                    "serving": self.server is not None, "error": self.error,
-                    "topic": TOPIC}
+            finished = self._sync_timer()
+            if finished and self.publish is not None:
+                self.publish(json.dumps(self.message()))
+            reply = {"url": self.url(), "lan_url": self.lan_url(),
+                     "public": self.tunnel is not None,
+                     "public_up": bool(self.public),
+                     "public_note": self.public_note,
+                     "tokens": list(self.tokens),
+                     "ruleset": self.ruleset, "rulesets": list(RULESETS),
+                     "multipliers": list(self.multipliers),
+                     "v2_colours": list(self.v2_colours),
+                     "colours": self.colours(), "zones": list(ZONES),
+                     "counts": self.counts, "max_count": MAX_COUNT,
+                     "counts_from": self.counts_from,
+                     "timer": self._timer_snapshot(),
+                     "teams": [{"id": key, **team,
+                                "score": self.score(team, key)}
+                               for key, team in
+                               sorted(self.teams.items(),
+                                      key=lambda kv: kv[1]["updated"])],
+                     "serving": self.server is not None, "error": self.error,
+                     "topic": TOPIC}
+        if finished:
+            self.say("Match time is up; scores are frozen.")
+        return reply
 
     def get(self, path):
         if path == "/api/teams":
@@ -620,6 +873,9 @@ class Teams:
                 return 200, self.state()
             if path == "/api/teams/counts_from":
                 self.set_counts_from(read_body().get("source"))
+                return 200, self.state()
+            if path == "/api/teams/timer":
+                self.set_timer(read_body())
                 return 200, self.state()
             if path == "/api/teams/remove":
                 self.remove(read_body().get("id"))
