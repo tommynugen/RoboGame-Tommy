@@ -55,7 +55,7 @@ shape is a guess.
 
 ## Built: slice 5a, the Robot lab (CAD robot in the 2D sim)
 
-The Gamemaster's Robot lab tab (`#robots`, `robot_lab.html`, `robot_lab.py`)
+The Gamemaster's Robot lab tab (`#lab`, `robot_lab.html`, `robot_lab.py`)
 and `robot_cad.py`. Drop in an STL, set a few numbers, see the footprint on
 the arena, drive it, and run many matches fast.
 

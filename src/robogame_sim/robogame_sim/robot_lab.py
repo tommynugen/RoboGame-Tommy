@@ -1,4 +1,4 @@
-"""The Gamemaster's Robot lab tab (#robots, page at /robots): drop in a
+"""The Gamemaster's Robot lab tab (#lab, page at /lab): drop in a
 robot's CAD file, set its drivetrain, wheels, mass and size, see its
 footprint over the arena, drive it in the 2D match sim, and run many
 matches fast with a CPU script. No ROS. The sim is match_sim; the CAD

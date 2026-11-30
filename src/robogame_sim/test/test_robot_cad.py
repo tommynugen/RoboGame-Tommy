@@ -249,3 +249,14 @@ def test_lab_rejects_bad_requests(sample):
     assert post(lab, "/api/robots/live/start", {})[0] == 400
     assert post(lab, "/api/robots/fast", {"robot": "nope"})[0] == 400
     assert post(lab, "/other", {}) is None
+
+
+def test_lab_is_a_gamemaster_tab():
+    # The tab is #lab: "robots" is already the id of the shell's Robots chip.
+    from robogame_sim import gamemaster, shared_gamemaster
+    assert "lab" in gamemaster.TABS
+    assert shared_gamemaster.PAGES["lab"][0] == "robot_lab.html"
+    with open(os.path.join(os.path.dirname(gamemaster.__file__),
+                           "gamemaster.html")) as f:
+        shell = f.read()
+    assert 'data-tab="lab"' in shell and 'id="robots"' in shell

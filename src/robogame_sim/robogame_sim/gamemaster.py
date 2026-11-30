@@ -27,7 +27,7 @@ Serves http://localhost:8766 with these tabs, and the Setup tab:
   and how many points each token colour is worth to it, and the teams so
   far. The sign-up page is open to the network on port 8767 and the teams
   go out on /game/teams. teams.py, teams.html and signup.html.
-- Robot lab (#robots): drop in a robot's STL, set its drive, see its
+- Robot lab (#lab): drop in a robot's STL, set its drive, see its
   footprint on the arena, drive it in the 2D sim and run fast matches.
   robot_lab.py, robot_lab.html, robot_cad.py and match_sim.py.
 - Gazebo (#gazebo): the running Gazebo world drawn live in the app, with
@@ -92,7 +92,7 @@ GAZEBO_PAGE = os.path.join(HERE, "gazebo.html")
 HOWTO_PAGE = os.path.join(HERE, "howto.html")
 ROBOTS_PAGE = os.path.join(HERE, "robot_lab.html")
 TABS = ("setup", "editor", "console", "vision", "chase", "logs", "upkeep",
-        "teams", "gazebo", "howto", "robots")
+        "teams", "gazebo", "howto", "lab")
 # Changes the editor makes as it is used, not worth a log line each.
 QUIET = ("/api/check",)
 PORT = 8766
@@ -219,7 +219,7 @@ def handler(console=None, sim=None, book=None, bridge=None, vision=None,
                 return self.file(GAZEBO_PAGE, HTML)
             if path == "/howto":
                 return self.file(HOWTO_PAGE, HTML)
-            if path == "/robots":
+            if path == "/lab":
                 return self.file(ROBOTS_PAGE, HTML)
             if path == "/vision/stream.mjpg":
                 return self.stream()
