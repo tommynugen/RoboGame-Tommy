@@ -76,6 +76,9 @@ $VPy = Join-Path $Venv "Scripts\python.exe"
 & $VPy -m pip install -q --upgrade pip
 & $VPy -m pip install -q numpy opencv-python pywebview
 if ($LASTEXITCODE -ne 0) { throw "pip could not install the app's parts." }
+# Optional: reads STEP files in the Robot lab (OBJ and 3MF need nothing).
+& $VPy -m pip install -q cadquery
+if ($LASTEXITCODE -ne 0) { Write-Host "cadquery not installed: the Robot lab will read STL, OBJ and 3MF only" }
 
 # -- cloudflared (Teams tab's public sign-up link) --------------------------
 Step "cloudflared"

@@ -1,6 +1,6 @@
 """Robots from CAD files, for the 2D match sim. No ROS.
 
-A robot is a small JSON (RobotSpec) plus, when you have one, its STL:
+A robot is a small JSON (RobotSpec) plus, when you have one, its CAD file:
 
     name, drivetrain ("differential" or "mecanum"), wheel_diameter (m),
     track_width (m), mass (kg), length and width (m), max_rpm,
@@ -14,8 +14,9 @@ is a safe stand-in: a robot with a notch for pucks counts as filled in. With
 no STL, the footprint is a length x width box.
 
 File formats are modular: a reader is a function from file bytes to
-triangles, registered in READERS under its file extension. Only STL is
-there now. The slot for each later format is in README_FORMATS below.
+triangles, registered in READERS under its file extension: STL, OBJ, 3MF
+and STEP (STEP needs the optional cadquery package). The arena editor can
+use the same readers.
 
 Units: metres, kilograms, radians; heading 0 is +x, counter-clockwise.
 """
@@ -40,16 +41,16 @@ DRIVETRAINS = ("differential", "mecanum")
 FORWARD = {"+x": 0.0, "+y": math.pi / 2, "-x": math.pi, "-y": -math.pi / 2}
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _.-]{0,39}$")
 
-# Formats to add, and what to read them with (nothing here is installed or
-# needed now). Each would be one function in READERS returning triangles:
+# Formats still to add, and what to read them with.
 README_FORMATS = {
-    # Onshape and Inventor both export STEP; Onshape also OBJ and 3MF.
-    ".step": "cadquery (OpenCascade): import STEP, tessellate to triangles",
-    ".stp": "same as .step",
-    ".obj": "trimesh (pure Python): load, take .triangles",
-    ".3mf": "trimesh, or lib3mf: units are in the file, so no guess",
     ".iges": "cadquery, if anyone needs it",
 }
+
+STEP_HELP = ("STEP files need the cadquery package (pip install cadquery); "
+             "until it is installed, export the robot as STL, OBJ or 3MF")
+# 3MF unit names, in mm. Triangles from a 3MF are given in mm.
+MF_UNITS = {"micron": 0.001, "millimeter": 1.0, "centimeter": 10.0,
+            "inch": 25.4, "foot": 304.8, "meter": 1000.0}
 
 
 def read_stl(data):
@@ -60,8 +61,143 @@ def read_stl(data):
         return np.zeros((0, 3, 3))
 
 
-# extension -> reader(bytes) -> triangles in the file's own units.
-READERS = {".stl": read_stl}
+def read_obj(data):
+    """Triangles of OBJ bytes (a text file: v lines and f lines). Faces with
+    more than 3 corners are cut into triangles. OBJ has no units."""
+    verts, faces = [], []
+    for line in data.decode("utf-8", "replace").splitlines():
+        words = line.split()
+        if not words:
+            continue
+        if words[0] == "v" and len(words) >= 4:
+            try:
+                verts.append([float(w) for w in words[1:4]])
+            except ValueError:
+                return np.zeros((0, 3, 3))
+        elif words[0] == "f" and len(words) >= 4:
+            try:
+                # "3", "3/1" or "3//2"; negative counts back from the end.
+                idx = [int(w.split("/")[0]) for w in words[1:]]
+            except ValueError:
+                return np.zeros((0, 3, 3))
+            idx = [i - 1 if i > 0 else len(verts) + i for i in idx]
+            for k in range(1, len(idx) - 1):
+                faces.append((idx[0], idx[k], idx[k + 1]))
+    if not verts or not faces:
+        return np.zeros((0, 3, 3))
+    verts = np.array(verts)
+    faces = np.array(faces)
+    if faces.min() < 0 or faces.max() >= len(verts):
+        return np.zeros((0, 3, 3))
+    return verts[faces]
+
+
+def _local(tag):
+    return tag.rsplit("}", 1)[-1]
+
+
+def _mf_matrix(text):
+    """A 3MF transform (12 numbers, row-vector form) as a 4 x 4 matrix."""
+    m = np.eye(4)
+    if text:
+        v = [float(x) for x in text.split()]
+        if len(v) == 12:
+            m[:3, :3] = np.array(v[:9]).reshape(3, 3).T
+            m[:3, 3] = v[9:]
+    return m
+
+
+def read_3mf(data):
+    """Triangles of 3MF bytes (a zip of XML), in mm: the file's unit is
+    read, so there is no guess. Build items and components are placed with
+    their transforms."""
+    import io
+    import xml.etree.ElementTree as ET
+    import zipfile
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            names = [n for n in z.namelist() if n.lower().endswith(".model")]
+            if not names:
+                return np.zeros((0, 3, 3))
+            root = ET.fromstring(z.read(
+                next((n for n in names if n.lower() == "3d/3dmodel.model"),
+                     names[0])))
+    except (zipfile.BadZipFile, ET.ParseError, ValueError, KeyError):
+        return np.zeros((0, 3, 3))
+    scale = MF_UNITS.get(root.get("unit", "millimeter"), 1.0)
+    objects, build = {}, []
+    for el in root.iter():
+        tag = _local(el.tag)
+        if tag == "object":
+            objects[el.get("id")] = el
+        elif tag == "item":
+            build.append(el)
+
+    def triangles(obj, matrix, depth=0):
+        out = []
+        if depth > 8:
+            return out
+        for el in obj.iter():
+            tag = _local(el.tag)
+            if tag == "mesh":
+                verts = np.array([[float(v.get(a)) for a in "xyz"]
+                                  for v in el.iter() if _local(v.tag)
+                                  == "vertex"]).reshape(-1, 3)
+                tris = np.array([[int(t.get(a)) for a in ("v1", "v2", "v3")]
+                                 for t in el.iter() if _local(t.tag)
+                                 == "triangle"]).reshape(-1, 3)
+                if len(tris) and (tris.min() < 0 or tris.max() >= len(verts)):
+                    raise ValueError("bad triangle index")
+                if len(tris):
+                    flat = verts[tris].reshape(-1, 3)
+                    flat = flat @ matrix[:3, :3].T + matrix[:3, 3]
+                    out.append(flat.reshape(-1, 3, 3))
+            elif tag == "component" and el.get("objectid") in objects:
+                out += triangles(objects[el.get("objectid")],
+                                 matrix @ _mf_matrix(el.get("transform")),
+                                 depth + 1)
+        return out
+
+    try:
+        parts = []
+        for item in build or objects.values():
+            obj = objects.get(item.get("objectid")) if build else item
+            if obj is not None:
+                matrix = _mf_matrix(item.get("transform")) if build \
+                    else np.eye(4)
+                parts += triangles(obj, matrix)
+    except (ValueError, TypeError):
+        return np.zeros((0, 3, 3))
+    return np.concatenate(parts) * scale if parts else np.zeros((0, 3, 3))
+
+
+def read_step(data):
+    """Triangles of STEP bytes, in mm, with cadquery (OpenCascade) cutting
+    the surfaces into triangles. Not installed: a clear error."""
+    try:
+        import cadquery as cq
+    except ImportError:
+        raise ValueError(STEP_HELP) from None
+    import tempfile
+    with tempfile.TemporaryDirectory() as folder:
+        path = os.path.join(folder, "robot.step")
+        with open(path, "wb") as file:
+            file.write(data)
+        try:
+            shape = cq.importers.importStep(path).val()
+            verts, tris = shape.tessellate(0.1)
+        except Exception as err:
+            raise ValueError(f"could not read that STEP file: {err}") from None
+    if not tris:
+        return np.zeros((0, 3, 3))
+    verts = np.array([[v.x, v.y, v.z] for v in verts])
+    return verts[np.array(tris)]
+
+
+# extension -> reader(bytes) -> triangles in the file's own units (3MF and
+# STEP: in mm).
+READERS = {".stl": read_stl, ".obj": read_obj, ".3mf": read_3mf,
+           ".step": read_step, ".stp": read_step}
 
 
 def formats():
@@ -77,9 +213,9 @@ def read_triangles(filename, data):
     if reader is None:
         hint = README_FORMATS.get(ext)
         raise ValueError(
-            f"{ext} files are not read yet (only {', '.join(formats())}): "
-            "export the robot as STL from Onshape or Inventor"
-            + (f"; to come: {hint}" if hint else ""))
+            f"{ext} files are not read (only {', '.join(formats())}): "
+            "export the robot as STL, OBJ, 3MF or STEP from Onshape or "
+            "Inventor" + (f"; to come: {hint}" if hint else ""))
     faces = reader(data)
     if not len(faces) or not np.isfinite(faces).all():
         raise ValueError("that file has no triangles in it")

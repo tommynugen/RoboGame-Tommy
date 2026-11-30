@@ -313,18 +313,23 @@ same score at 1x, 4x and Fast. Not yet tried in a real browser or on a phone.
 
 ## The Robot lab: test a CAD robot in 2D
 
-The Gamemaster's Robot lab tab takes a robot's STL (export it from Onshape
-or Inventor), a few numbers (drivetrain, wheel size, track width, mass,
+The Gamemaster's Robot lab tab takes a robot's CAD file (STL, OBJ, 3MF or
+STEP; export it from Onshape or Inventor), a few numbers (drivetrain, wheel size, track width, mass,
 size) and shows the robot's footprint on the arena. Drive it with the
 keyboard or a gamepad against a CPU opponent, or run many matches fast with
 a script. The footprint is the convex hull of the STL seen from above and
 it is what hits walls, robots and pucks. A sample is in
 `src/robogame_sim/samples/sample_robot.stl`. From the command line:
 `python3 -m robogame_sim.match_sim default --policy greedy,random --robot NAME,-`.
-Only STL for now; the plan for STEP, OBJ, 3MF, URDF and a 3D sim is in
-`docs/specs/simulation.md`.
+STL, OBJ and 3MF are read with no extra install (3MF carries its own units).
+STEP needs the optional `cadquery` package (`pip install cadquery`, tried by
+the install scripts); without it a STEP drop gets a message saying so. The
+plan for URDF export and a 3D sim is in `docs/specs/simulation.md`.
 
-Checked 2026-11-30: 18 new tests (footprint, walls, turning, mecanum,
+Checked 2026-11-30: OBJ and 3MF readers with tiny box fixtures (quads, negative
+indices, units, build transforms, bad files) and the STEP error without
+cadquery; the STEP reader itself is untested here (cadquery not installed;
+its test skips). Earlier: 18 new tests (footprint, walls, turning, mecanum,
 pucks, the tab's routes); a round robot's results are unchanged; 30 matches
 with the sample robot run about 1,000 times faster than real time; full
 pytest suite passes (see below). The page itself was not tried

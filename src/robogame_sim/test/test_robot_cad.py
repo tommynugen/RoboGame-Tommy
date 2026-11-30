@@ -48,8 +48,8 @@ def test_size_mismatch_is_noted(sample):
 
 def test_other_formats_are_refused_with_a_hint(sample):
     with pytest.raises(ValueError, match="STL"):
-        robot_cad.read_triangles("robot.step", sample)
-    assert ".step" in robot_cad.README_FORMATS
+        robot_cad.read_triangles("robot.iges", sample)
+    assert ".iges" in robot_cad.README_FORMATS
     with pytest.raises(ValueError, match="no triangles"):
         robot_cad.read_triangles("a.stl", b"not a stl")
 
@@ -260,3 +260,113 @@ def test_lab_is_a_gamemaster_tab():
                            "gamemaster.html")) as f:
         shell = f.read()
     assert 'data-tab="lab"' in shell and 'id="robots"' in shell
+
+
+# Tiny fixtures for each format: a 200 x 100 x 50 mm box, made in the test.
+
+BOX_V = [(x, y, z) for x in (0, 200) for y in (0, 100) for z in (0, 50)]
+BOX_F = [(0, 1, 3), (0, 3, 2), (4, 6, 7), (4, 7, 5), (0, 4, 5), (0, 5, 1),
+         (2, 3, 7), (2, 7, 6), (0, 2, 6), (0, 6, 4), (1, 5, 7), (1, 7, 3)]
+
+
+def box_obj(quads=False):
+    lines = ["# box", "o box"] + ["v %g %g %g" % v for v in BOX_V]
+    if quads:  # one quad and a "v/vt/vn" face with a negative index
+        lines += ["f 1 2 4 3", "f -8//1 -4/1/1 -2 -6"]
+    else:
+        lines += ["f %d %d %d" % tuple(i + 1 for i in f) for f in BOX_F]
+    return "\n".join(lines).encode()
+
+
+def box_3mf(unit="millimeter", scale=1.0, moved=0.0):
+    import io
+    import zipfile
+    verts = "".join('<vertex x="%g" y="%g" z="%g"/>' % tuple(
+        c * scale for c in v) for v in BOX_V)
+    tris = "".join('<triangle v1="%d" v2="%d" v3="%d"/>' % f for f in BOX_F)
+    model = (
+        '<model unit="%s" xmlns="http://schemas.microsoft.com/3dmanufacturing'
+        '/core/2015/02"><resources><object id="1" type="model"><mesh>'
+        '<vertices>%s</vertices><triangles>%s</triangles></mesh></object>'
+        '</resources><build><item objectid="1" transform="1 0 0 0 1 0 0 0 1 '
+        '%g 0 0"/></build></model>' % (unit, verts, tris, moved))
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        z.writestr("3D/3dmodel.model", model)
+    return out.getvalue()
+
+
+def sizes(faces):
+    pts = faces.reshape(-1, 3)
+    return sorted(float(v) for v in pts.max(axis=0) - pts.min(axis=0))
+
+
+def test_obj_reader_gives_the_boxes_triangles():
+    faces = robot_cad.read_triangles("box.OBJ", box_obj())
+    assert faces.shape == (12, 3, 3)
+    assert sizes(faces) == [50, 100, 200]
+
+
+def test_obj_quads_and_slash_faces_are_cut_into_triangles():
+    faces = robot_cad.read_triangles("box.obj", box_obj(quads=True))
+    assert faces.shape == (4, 3, 3)
+
+
+def test_obj_footprint_matches_the_stl_path():
+    spec, _ = robot_cad.from_cad("box.obj", box_obj())
+    assert spec.units == "mm"
+    assert spec.length == pytest.approx(0.2, abs=0.002)
+    assert spec.width == pytest.approx(0.1, abs=0.002)
+    assert len(spec.outline) == 4
+
+
+def test_3mf_reader_reads_the_unit_and_the_build_transform():
+    faces = robot_cad.read_triangles("box.3mf", box_3mf(moved=500))
+    assert faces.shape == (12, 3, 3)
+    assert sizes(faces) == [50, 100, 200]
+    assert faces[:, :, 0].min() == 500  # the item's transform was applied
+    inches = robot_cad.read_triangles("b.3mf", box_3mf("inch", 1 / 25.4))
+    assert sizes(inches) == pytest.approx([50, 100, 200], abs=0.01)  # given in mm
+
+
+def test_3mf_footprint_through_from_cad():
+    spec, _ = robot_cad.from_cad("box.3mf", box_3mf("inch", 1 / 25.4))
+    assert spec.length == pytest.approx(0.2, abs=0.002)
+
+
+@pytest.mark.parametrize("name,data", [
+    ("bad.obj", b"v 0 0 0\nf 1 2 3\n"),
+    ("bad.obj", b"hello"),
+    ("bad.3mf", b"not a zip"),
+])
+def test_bad_obj_and_3mf_files_say_no_triangles(name, data):
+    with pytest.raises(ValueError, match="no triangles"):
+        robot_cad.read_triangles(name, data)
+
+
+def test_step_has_a_reader_and_a_clear_error_without_cadquery(monkeypatch):
+    import builtins
+    assert {".step", ".stp"} <= set(robot_cad.formats())
+    real = builtins.__import__
+
+    def no_cadquery(name, *args, **kwargs):
+        if name == "cadquery":
+            raise ImportError(name)
+        return real(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", no_cadquery)
+    with pytest.raises(ValueError, match="cadquery"):
+        robot_cad.read_triangles("bot.stp", b"ISO-10303-21;")
+
+
+def test_step_reader_with_cadquery():
+    cq = pytest.importorskip("cadquery")
+    import os
+    import tempfile
+    with tempfile.TemporaryDirectory() as folder:
+        path = os.path.join(folder, "box.step")
+        cq.exporters.export(cq.Workplane().box(200, 100, 50), path)
+        with open(path, "rb") as file:
+            data = file.read()
+    faces = robot_cad.read_triangles("box.step", data)
+    assert sizes(faces) == pytest.approx([50, 100, 200], abs=0.5)

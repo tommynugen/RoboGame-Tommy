@@ -22,13 +22,13 @@ Tracked tasks and features for the senior design capstone. Items here show up in
 - [ ] Verify the Arch install on the Arch PC: ./install.sh (distrobox robogame box), build, pytest, Gamemaster and a headless Gazebo run; note results in README (replaces the earlier Docker item)
 - [ ] Automate scoring and data logging (2D sim already logs match data: match_sim --log; real-match logging still to do; builds on the token counter in token_count.py, which already feeds the Teams scores: extend it, don't rebuild; still to do: logging) (token value x zone multiplier; log robot position, velocity, heading, tokens per zone) using the overhead camera, token color tracking and AprilTags
 - [x] Build a robot simulation like the arena editor: drop in CAD files (STL now; add Onshape/Inventor/STEP formats) and test a robot in sim — done in #53
-- [ ] Robot lab: drop in a robot STL in the Gamemaster and test it in the 2D sim (slice 1 STL only; STEP/OBJ/3MF, URDF export and 3D sim still to do)
+- [ ] Robot lab: drop in a robot STL in the Gamemaster and test it in the 2D sim (STL, OBJ, 3MF and STEP readers done; URDF export and 3D sim still to do)
 
 ## Capstone: Later
 
 - [ ] Add an Arch job (archlinux container) to the install GitHub workflow so the Arch path is tested in CI
 - [ ] Simulation: 2D fast mode and browser view with human play DONE (match_sim.py, sim_server.py, docs/specs/simulation.md); still to do: accurate 3D with its own fast mode (builds on the spec's slice 4)
 - [ ] Remote multiplayer: host a match and let others join and play remotely
-- [ ] Arena editor: support CAD formats beyond STL (e.g. STEP/OBJ/3MF from Onshape and Inventor)
+- [ ] Arena editor: support CAD formats beyond STL (e.g. STEP/OBJ/3MF from Onshape and Inventor; builds on the Robot lab readers in robot_cad.READERS: reuse them, don't rebuild)
 - [ ] Gather team + previous-team docs (Google Drive, Dropbox/Slack) for agents to reference
 - [ ] Stretch: deck out the arena with LED lights, sound and Jumbotrons after MVP/final deliverables

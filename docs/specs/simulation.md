@@ -94,8 +94,8 @@ the arena, drive it, and run many matches fast.
   match's log. Also `match_sim ... --robot wedge,-` on the command line.
   A CAD robot is about 3x slower than a round one (about 1,000x real time).
 - File formats are modular: `robot_cad.READERS` maps an extension to a
-  function from bytes to triangles; only `.stl` is there. A `.step` drop
-  gets a message saying to export STL for now.
+  function from bytes to triangles: `.stl`, `.obj`, `.3mf` (own units, given
+  in mm) and `.step`/`.stp` (needs cadquery; otherwise a clear message).
 
 Try it: build and start the Gamemaster, open the Robot lab tab, drop
 `src/robogame_sim/samples/sample_robot.stl` (a 200 x 170 x 80 mm wedge, in
@@ -110,7 +110,7 @@ under-use a fast robot); the live view is polled over HTTP (about 30 fps on
 the local machine), not a stream; the shared web build shows the tab off.
 
 ### Next slices for CAD robots
-- 5b More formats (small each, one reader each in `robot_cad.READERS`):
+- 5b More formats, STL/OBJ/3MF/STEP DONE; IGES left (small each, one reader each in `robot_cad.READERS`):
   STEP/STP is what both Onshape and Inventor export best, so it comes first:
   `cadquery` (OpenCascade; heavy, optional install) or `gmsh`, tessellate to
   triangles. OBJ and 3MF: `trimesh` (pure Python, also reads STL and PLY;
