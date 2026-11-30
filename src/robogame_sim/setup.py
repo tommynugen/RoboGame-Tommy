@@ -14,7 +14,7 @@ setup(
                                  'app_log.html', 'vision.html',
                                  'upkeep.html', 'chase.html', 'setup.html',
                                  'teams.html', 'signup.html',
-                                 'gazebo.html', 'sim.html']},
+                                 'gazebo.html', 'howto.html', 'sim.html']},
     data_files=[
         ('share/ament_index/resource_index/packages',
             ['resource/' + package_name]),

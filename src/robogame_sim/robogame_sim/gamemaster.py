@@ -85,8 +85,9 @@ UPKEEP_PAGE = os.path.join(HERE, "upkeep.html")
 CHASE_PAGE = os.path.join(HERE, "chase.html")
 SETUP_PAGE = os.path.join(HERE, "setup.html")
 GAZEBO_PAGE = os.path.join(HERE, "gazebo.html")
+HOWTO_PAGE = os.path.join(HERE, "howto.html")
 TABS = ("setup", "editor", "console", "vision", "chase", "logs", "upkeep",
-        "teams", "gazebo")
+        "teams", "gazebo", "howto")
 # Changes the editor makes as it is used, not worth a log line each.
 QUIET = ("/api/check",)
 PORT = 8766
@@ -210,11 +211,13 @@ def handler(console=None, sim=None, book=None, bridge=None, vision=None,
                 return self.file(teams_tab.TAB_PAGE, HTML)
             if path == "/gazebo":
                 return self.file(GAZEBO_PAGE, HTML)
+            if path == "/howto":
+                return self.file(HOWTO_PAGE, HTML)
             if path == "/vision/stream.mjpg":
                 return self.stream()
             if path == "/api/app":
                 return self.reply(200, status(console, sim, book, bridge,
-                                              upkeep, chase, vision))
+                                              upkeep, chase, vision, teams))
             if path == "/api/setup":
                 return self.reply(200, self.setup_state())
             source = self.answer(
@@ -313,12 +316,13 @@ def handler(console=None, sim=None, book=None, bridge=None, vision=None,
 
 
 def status(console, sim, book, bridge=None, upkeep=None, chase=None,
-           vision=None):
+           vision=None, teams=None):
     """What the shell's status bar shows: whether ROS is on, the sim's
     state, the robots and arena the console sees, the upkeep job's, the
-    arena camera's and the newest error line."""
+    arena camera's, the match timer's and the newest error line."""
     reply = {"console": console is not None, "sim": None, "robots": None,
              "arena": None, "bridge": None, "upkeep": None, "camera": None,
+             "timer": teams.timer_state() if teams is not None else None,
              "logs": book.summary()}
     if vision is not None:
         state = vision.state()

@@ -1,0 +1,353 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How to play</title>
+<style>
+  /* The colours of the other tabs. */
+  :root {
+    --bg: #f4f5f7; --panel: #ffffff; --ink: #1d2433; --muted: #5d6677;
+    --line: #d9dde4; --accent: #2f5fb4; --accent-ink: #ffffff;
+    --bad: #d23c3c; --good: #2e8b57; --warn: #a86a00;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #14171d; --panel: #1c2028; --ink: #e6e9ef; --muted: #9aa3b2;
+      --line: #2e3440; --accent: #6d97e6; --accent-ink: #0d1117;
+      --bad: #f06b6b; --good: #5cc28a; --warn: #e0a640;
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #14171d; --panel: #1c2028; --ink: #e6e9ef; --muted: #9aa3b2;
+    --line: #2e3440; --accent: #6d97e6; --accent-ink: #0d1117;
+    --bad: #f06b6b; --good: #5cc28a; --warn: #e0a640;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  button {
+    font: inherit; color: var(--ink); background: var(--bg);
+    border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px;
+    cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); }
+  button.primary {
+    background: var(--accent); color: var(--accent-ink);
+    border-color: var(--accent); font-weight: 600;
+  }
+  main {
+    max-width: 1120px; margin: 0 auto; padding: 20px;
+    display: flex; flex-direction: column; gap: 16px;
+  }
+  header {
+    display: flex; flex-wrap: wrap; gap: 12px; align-items: center;
+    justify-content: space-between;
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: 10px; padding: 14px 18px;
+  }
+  header h1 { margin: 0; font-size: clamp(20px, 2.5vw, 28px); }
+  header p { margin: 2px 0 0; color: var(--muted); font-size: 14px; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .tabs { display: inline-flex; gap: 4px; background: var(--bg);
+          border: 1px solid var(--line); border-radius: 8px; padding: 3px; }
+  .tabs button {
+    border: 0; border-radius: 6px; padding: 6px 12px; background: transparent;
+    color: var(--muted); font-weight: 600; display: flex; align-items: center; gap: 6px;
+  }
+  .tabs button[aria-pressed="true"] {
+    background: var(--accent); color: var(--accent-ink);
+  }
+  .pill {
+    font-size: 11px; padding: 1px 6px; border-radius: 10px;
+    background: rgba(46, 139, 87, .16); color: var(--good); font-weight: 700;
+  }
+  .tabs button[aria-pressed="true"] .pill {
+    background: rgba(255, 255, 255, .25); color: var(--accent-ink);
+  }
+  .grid {
+    display: grid; gap: 16px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  @media (max-width: 780px) { .grid { grid-template-columns: 1fr; } }
+  section {
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: 10px; padding: 18px 20px;
+    display: flex; flex-direction: column; gap: 12px; min-width: 0;
+  }
+  h2 {
+    margin: 0; font-size: clamp(16px, 2vw, 20px);
+    display: flex; align-items: center; gap: 8px;
+  }
+  .num {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 26px; height: 26px; border-radius: 50%;
+    background: var(--accent); color: var(--accent-ink);
+    font-size: 13px; font-weight: 700; flex: none;
+  }
+  p { margin: 0; }
+  .muted { color: var(--muted); }
+  .formula {
+    padding: 12px 14px; border-radius: 8px;
+    background: var(--bg); border: 1px solid var(--line);
+    border-left: 4px solid var(--accent);
+    font-size: clamp(15px, 1.8vw, 19px); font-weight: 700;
+  }
+  .example {
+    padding: 10px 14px; border-radius: 8px;
+    background: var(--bg); border: 1px solid var(--line);
+    font-size: 14px; color: var(--muted);
+  }
+  .example strong { color: var(--ink); }
+  .stat {
+    display: flex; flex-wrap: wrap; gap: 10px; align-items: baseline;
+    padding: 10px 14px; border-radius: 8px;
+    background: var(--bg); border: 1px solid var(--line);
+  }
+  .stat .big-num {
+    font-size: clamp(24px, 3vw, 34px); font-weight: 800;
+    font-variant-numeric: tabular-nums; color: var(--accent);
+  }
+  ul, ol { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
+  .dots { display: inline-flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .chip-c {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 2px 9px; border-radius: 12px;
+    background: var(--bg); border: 1px solid var(--line);
+    font-weight: 600; text-transform: capitalize; font-size: 13px;
+  }
+  .dot {
+    display: inline-block; width: 11px; height: 11px; border-radius: 50%;
+    border: 1px solid var(--line); flex: none;
+  }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); }
+  th { font-size: 12px; color: var(--muted); font-weight: 600; }
+  td:first-child { font-weight: 700; white-space: nowrap; }
+  .hidden { display: none !important; }
+
+  /* Big-screen projector mode: larger text, generous spacing, high readability. */
+  body.big { font-size: clamp(18px, 2.2vh, 26px); line-height: 1.45; }
+  body.big main { max-width: 100%; padding: 2.4vh 3vw; gap: 2vh; min-height: 100vh; }
+  body.big header { padding: 1.8vh 2.4vw; }
+  body.big header h1 { font-size: clamp(26px, 4vh, 46px); }
+  body.big header p { font-size: clamp(15px, 2vh, 22px); }
+  body.big .grid { gap: 2vh 2vw; flex: 1; }
+  body.big section { padding: 2.2vh 2.2vw; gap: 1.4vh; }
+  body.big h2 { font-size: clamp(20px, 2.8vh, 32px); }
+  body.big .num { width: 34px; height: 34px; font-size: 17px; }
+  body.big .formula { font-size: clamp(19px, 2.6vh, 30px); padding: 1.4vh 1.6vw; }
+  body.big .example { font-size: clamp(15px, 1.9vh, 22px); }
+  body.big .stat .big-num { font-size: clamp(32px, 4.8vh, 56px); }
+  body.big th, body.big td { padding: 1vh 10px; }
+  body.big .chip-c { font-size: clamp(14px, 1.8vh, 20px); padding: 3px 12px; }
+  body.big .dot { width: 14px; height: 14px; }
+</style>
+</head>
+<body>
+<main id="page">
+  <header>
+    <div>
+      <h1>How to play RoboGame</h1>
+      <p id="subtitle">Quick guide for players and visitors</p>
+    </div>
+    <div class="toolbar">
+      <div class="tabs" role="group" aria-label="Ruleset guide">
+        <button id="btn-v1" aria-pressed="false">V1: Points per token
+          <span class="pill hidden" id="active-v1">Active</span></button>
+        <button id="btn-v2" aria-pressed="true">V2: Zone multipliers
+          <span class="pill hidden" id="active-v2">Active</span></button>
+      </div>
+      <button class="primary" id="big-btn">Big screen</button>
+    </div>
+  </header>
+
+  <div class="grid">
+    <section>
+      <h2><span class="num">1</span>The goal</h2>
+      <p>Drive your robot across the <strong>4' × 4' arena</strong>, pick up
+        coloured tokens with the gripper, and carry them into scoring zones
+        before the clock runs out. <strong>Highest score wins.</strong></p>
+      <div class="stat">
+        <span>Match length:</span>
+        <span class="big-num" id="match-len">2:00</span>
+        <span class="muted">Scores freeze at 0:00</span>
+      </div>
+      <ol>
+        <li><strong>Sign up:</strong> Scan the QR code on the Teams tab to name
+          your team and lock in your secret picks.</li>
+        <li><strong>Line up:</strong> Put your robot in its start base.</li>
+        <li><strong>Play:</strong> Grab tokens and drop them in zones until
+          time is up.</li>
+      </ol>
+    </section>
+
+    <section id="rules-v2">
+      <h2><span class="num">2</span>How tokens score (V2)</h2>
+      <div class="formula">Score = token value × zone multiplier</div>
+      <ul>
+        <li><strong>Zones 1, 2 &amp; 3:</strong> Assign each zone a different
+          multiplier from <strong id="v2-mults">2x, 0x, -1x</strong>.</li>
+        <li><strong>Token colours:</strong>
+          <span class="dots" id="v2-dots"></span></li>
+        <li>Pick one <strong>2× token</strong> (worth <strong>2</strong>) and
+          one <strong>Decoy</strong> (worth <strong>−1</strong>). Every other
+          colour is worth <strong>1</strong>.</li>
+        <li>Every token sitting in a zone at 0:00 adds
+          <em>value × zone multiplier</em> to your total.</li>
+      </ul>
+      <div class="example" id="v2-example">
+        <strong>Example:</strong> 2 red (2×) in a 2× zone = 2 × 2 × 2 =
+        <strong>+8</strong>. 1 blue (Decoy, −1) in a −1× zone = 1 × (−1) × (−1)
+        = <strong>+1</strong>. Total = <strong>9 pts</strong>.
+      </div>
+    </section>
+
+    <section id="rules-v1" class="hidden">
+      <h2><span class="num">2</span>How tokens score (V1)</h2>
+      <div class="formula">Score = tokens × your points for that colour</div>
+      <ul>
+        <li><strong>Token colours:</strong>
+          <span class="dots" id="v1-dots"></span></li>
+        <li>Before the match, each team chooses how many points each token
+          colour is worth to it (0 to 100).</li>
+        <li>At 0:00, every token in any scoring zone counts toward your score
+          using your team's points for its colour.</li>
+      </ul>
+      <div class="example" id="v1-example">
+        <strong>Example:</strong> If red is worth 5 and blue is worth 3,
+        then 2 red + 1 blue in the zones = 2 × 5 + 1 × 3 =
+        <strong>13 pts</strong>.
+      </div>
+    </section>
+
+    <section>
+      <h2><span class="num">3</span>Robot controls (PS4 / PS5)</h2>
+      <table>
+        <thead><tr><th>Button / Stick</th><th>Action</th></tr></thead>
+        <tbody>
+          <tr><td>R2 / L2</td><td>Drive forward / reverse (proportional)</td></tr>
+          <tr><td>Left stick</td><td>Steer (spins in place with no throttle)</td></tr>
+          <tr><td>R1 / L1</td><td>Open / close gripper</td></tr>
+          <tr><td>Triangle / Cross</td><td>Arm shoulder up / down</td></tr>
+          <tr><td>Circle / Square</td><td>Arm elbow up / down</td></tr>
+          <tr><td>Options</td><td>Switch Stick mode / Wheel mode (tilt to steer)</td></tr>
+          <tr><td>Share</td><td>Re-centre steering in Wheel mode</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section>
+      <h2><span class="num">4</span>Quick tips</h2>
+      <ul>
+        <li><strong>Keep picks secret:</strong> Other teams don't know which
+          zones or colours matter most to you.</li>
+        <li><strong>Watch the clock:</strong> Once the countdown hits
+          <strong>0:00</strong>, hands off the controller — scores freeze
+          immediately.</li>
+        <li><strong>Decoys can score:</strong> In V2, a decoy (−1) placed in
+          your −1× zone gives <strong>+1</strong> point!</li>
+        <li><strong>Need to change picks?</strong> Scan the QR code again
+          before the match starts.</li>
+      </ul>
+    </section>
+  </div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+let selected = null;  // user's manual V1/V2 pick, or null to follow Teams tab
+let activeRuleset = "V2";
+
+function formatClock(seconds) {
+  const s = Math.max(0, Math.round(seconds || 120));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
+function renderDots(el, colours) {
+  el.replaceChildren(...colours.map((c) => {
+    const chip = document.createElement("span");
+    chip.className = "chip-c";
+    const dot = document.createElement("i");
+    dot.className = "dot";
+    dot.style.background = c;
+    chip.append(dot, c);
+    return chip;
+  }));
+}
+
+function showRuleset(rs) {
+  const v2 = rs === "V2";
+  $("rules-v1").classList.toggle("hidden", v2);
+  $("rules-v2").classList.toggle("hidden", !v2);
+  $("btn-v1").setAttribute("aria-pressed", String(!v2));
+  $("btn-v2").setAttribute("aria-pressed", String(v2));
+}
+
+function paint(state) {
+  activeRuleset = state.ruleset || "V1";
+  $("active-v1").classList.toggle("hidden", activeRuleset !== "V1");
+  $("active-v2").classList.toggle("hidden", activeRuleset !== "V2");
+  showRuleset(selected || activeRuleset);
+
+  const dur = state.timer ? state.timer.duration : 120;
+  $("match-len").textContent = formatClock(dur);
+
+  const v1Colours = state.tokens || ["red", "blue", "yellow"];
+  const v2Colours = state.v2_colours || ["red", "green", "blue", "yellow"];
+  const mults = state.multipliers || [2, 0, -1];
+  $("v2-mults").textContent = mults.map((m) => `${m}x`).join(", ");
+  renderDots($("v1-dots"), v1Colours);
+  renderDots($("v2-dots"), v2Colours);
+}
+
+async function poll() {
+  try {
+    const reply = await fetch("/api/teams", { cache: "no-store" });
+    if (reply.ok) paint(await reply.json());
+  } catch (error) { /* standalone / offline fallback already painted */ }
+  setTimeout(poll, 3000);
+}
+
+function setBig(on) {
+  document.body.classList.toggle("big", on);
+  $("big-btn").textContent = on ? "Exit big screen (Esc)" : "Big screen";
+  if (on && document.documentElement.requestFullscreen) {
+    document.documentElement.requestFullscreen().catch(() => {});
+  } else if (!on && document.fullscreenElement) {
+    document.exitFullscreen().catch(() => {});
+  }
+}
+
+$("btn-v1").addEventListener("click", () => { selected = "V1"; showRuleset("V1"); });
+$("btn-v2").addEventListener("click", () => { selected = "V2"; showRuleset("V2"); });
+$("big-btn").addEventListener("click", () => {
+  setBig(!document.body.classList.contains("big"));
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && document.body.classList.contains("big")) {
+    setBig(false);
+  }
+});
+document.addEventListener("fullscreenchange", () => {
+  if (!document.fullscreenElement && document.body.classList.contains("big")) {
+    setBig(false);
+  }
+});
+
+// Paint defaults immediately, then sync with the live Teams ruleset & timer.
+paint({
+  ruleset: "V2",
+  tokens: ["red", "blue", "yellow"],
+  v2_colours: ["red", "green", "blue", "yellow"],
+  multipliers: [2, 0, -1],
+  timer: { duration: 120 },
+});
+poll();
+</script>
+</body>
+</html>

@@ -212,3 +212,219 @@ def test_public_link_needs_its_code(tmp_path):
         assert ask(f"/api/signup?code={code}") == 403
     finally:
         store.stop()
+
+
+def test_parse_duration():
+    assert teams.parse_duration(120, strict=True) == 120
+    assert teams.parse_duration("2:00", strict=True) == 120
+    assert teams.parse_duration("1:30", strict=True) == 90
+    assert teams.parse_duration("90s", strict=True) == 90
+    assert teams.parse_duration("3m", strict=True) == 180
+    assert teams.parse_duration("bad") == teams.DEFAULT_MATCH_SECONDS
+    for bad in ("", "5", "1:75", "9999", "0:05", "lots", True, None):
+        with pytest.raises(ValueError):
+            teams.parse_duration(bad, strict=True)
+
+
+def test_match_timer_and_score_freeze(tmp_path):
+    now = [100.0]
+    published = []
+    book = app_log.LogBook()
+    store = teams.Teams(book=book, path=str(tmp_path / "teams.json"),
+                        clock=lambda: now[0])
+    store.publish = published.append
+    store.set_rules({"ruleset": "V2"})
+    team = store.sign_up({"name": "Alpha", "picks": {
+        "zones": [2, 0, -1], "decoy": "blue", "double": "red"}})
+    store.set_counts({"1": {"red": 2}})
+    assert store.state()["teams"][0]["score"] == 8
+
+    # Configure match length to 30 seconds and start.
+    store.set_timer({"duration": "0:30"})
+    assert store.state()["timer"] == {
+        "duration": 30, "remaining": 30.0, "state": "ready",
+        "frozen": False, "counts_unlocked": False}
+    # Cannot unlock counts before time is up.
+    with pytest.raises(ValueError, match="after time is up"):
+        store.set_timer({"action": "unlock_counts"})
+    store.set_timer({"action": "start"})
+    now[0] += 10.0
+    assert store.state()["timer"]["remaining"] == 20.0
+    assert store.state()["timer"]["state"] == "running"
+
+    # Pause holds remaining time.
+    store.set_timer({"action": "pause"})
+    now[0] += 50.0
+    assert store.state()["timer"]["state"] == "paused"
+    assert store.state()["timer"]["remaining"] == 20.0
+
+    # Resume and let time run out: scores freeze at 8.
+    store.set_timer({"action": "start"})
+    now[0] += 25.0
+    state = store.state()
+    assert state["timer"] == {
+        "duration": 30, "remaining": 0.0, "state": "finished",
+        "frozen": True, "counts_unlocked": False}
+    assert state["teams"][0]["score"] == 8
+    assert json.loads(published[-1])["timer"]["frozen"] is True
+
+    # Token count edits, phone pick edits, and starting without reset are
+    # refused while frozen.
+    with pytest.raises(ValueError, match="time is up"):
+        store.set_counts({"1": {"red": 5}})
+    with pytest.raises(ValueError, match="reset"):
+        store.set_timer({"action": "start"})
+    with pytest.raises(ValueError, match="team picks are locked"):
+        store.sign_up({"id": team["id"], "name": "Alpha", "picks": {
+            "zones": [0, 2, -1], "decoy": "blue", "double": "red"}})
+    assert store.state()["teams"][0]["score"] == 8
+
+    # Unlock for final counts: clock stays at 0:00, count edits update scores,
+    # and phone pick edits remain blocked.
+    store.set_timer({"action": "unlock_counts"})
+    assert store.state()["timer"] == {
+        "duration": 30, "remaining": 0.0, "state": "finished",
+        "frozen": True, "counts_unlocked": True}
+    store.set_counts({"1": {"red": 3}})
+    assert store.state()["teams"][0]["score"] == 12
+    assert json.loads(published[-1])["teams"][0]["score"] == 12
+    with pytest.raises(ValueError, match="team picks are locked"):
+        store.sign_up({"id": team["id"], "name": "Alpha", "picks": {
+            "zones": [0, 2, -1], "decoy": "blue", "double": "red"}})
+
+    # Re-lock final counts: further edits are refused, updated score sticks.
+    store.set_timer({"action": "lock_counts"})
+    assert store.state()["timer"] == {
+        "duration": 30, "remaining": 0.0, "state": "finished",
+        "frozen": True, "counts_unlocked": False}
+    with pytest.raises(ValueError, match="time is up"):
+        store.set_counts({"1": {"red": 1}})
+    assert store.state()["teams"][0]["score"] == 12
+
+    # Reset unfreezes scores, restores duration, and unlocks count + phone edits.
+    store.set_timer({"action": "reset"})
+    assert store.state()["timer"] == {
+        "duration": 30, "remaining": 30.0, "state": "ready",
+        "frozen": False, "counts_unlocked": False}
+    store.sign_up({"id": team["id"], "name": "Alpha", "picks": {
+        "zones": [0, 2, -1], "decoy": "blue", "double": "red"}})
+    store.set_counts({"2": {"red": 1}})
+    assert store.state()["teams"][0]["score"] == 4
+
+    # Match length persists in teams.json.
+    again = teams.Teams(path=str(tmp_path / "teams.json"))
+    assert again.match_duration == 30
+
+
+def test_camera_counts_freeze_when_time_is_up(tmp_path):
+    now = [0.0]
+    store = teams.Teams(book=app_log.LogBook(),
+                        path=str(tmp_path / "teams.json"),
+                        clock=lambda: now[0])
+    store.set_rules({"ruleset": "V2"})
+    store.sign_up({"name": "Alpha", "picks": {
+        "zones": [2, 0, -1], "decoy": "blue", "double": "red"}})
+    store.set_counts_from("camera")
+    store.set_timer({"duration": "0:30"})
+    store.set_timer({"action": "start"})
+    store.camera_counts({"1": {"red": 2}})
+    assert store.state()["teams"][0]["score"] == 8
+
+    # Time is up: the camera's new count changes nothing.
+    now[0] += 31.0
+    store.camera_counts({"1": {"red": 5}})
+    state = store.state()
+    assert state["counts"]["1"]["red"] == 2
+    assert state["teams"][0]["score"] == 8
+
+    # Unlocked for final counts, the camera feeds the score again.
+    store.set_timer({"action": "unlock_counts"})
+    store.camera_counts({"1": {"red": 3}})
+    assert store.state()["teams"][0]["score"] == 12
+
+    # Locked again: frozen at the last score.
+    store.set_timer({"action": "lock_counts"})
+    store.camera_counts({"1": {"red": 9}})
+    assert store.state()["teams"][0]["score"] == 12
+
+    # Reset: the camera counts again.
+    store.set_timer({"action": "reset"})
+    store.camera_counts({"1": {"red": 1}})
+    assert store.state()["counts"]["1"]["red"] == 1
+
+
+def test_timer_api_and_howto_page():
+    now = [0.0]
+    store = teams.Teams(port=0, host="127.0.0.1", clock=lambda: now[0])
+    store.serve()
+    phone = f"http://127.0.0.1:{store.server.server_port}"
+    app = ThreadingHTTPServer(("127.0.0.1", 0), gamemaster.handler(
+        book=app_log.LogBook(), teams=store))
+    threading.Thread(target=app.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{app.server_port}"
+    try:
+        status, body = call(phone + "/api/signup", {
+            "name": "Volt", "points": {"red": 5, "blue": 2, "yellow": 1}})
+        assert status == 200
+        team_id = json.loads(body)["id"]
+
+        status, body = call(base + "/api/teams/timer", {"duration": 20, "action": "start"})
+        assert status == 200
+        assert json.loads(body)["timer"]["state"] == "running"
+
+        status, body = call(base + "/api/app")
+        assert status == 200
+        assert json.loads(body)["timer"]["state"] == "running"
+
+        now[0] += 25.0
+        status, body = call(base + "/api/teams/counts", {"counts": {"1": {"red": 1}}})
+        assert status == 400 and b"time is up" in body
+
+        # Phone pick edits are blocked while frozen.
+        status, body = call(phone + "/api/signup", {
+            "id": team_id, "name": "Volt", "points": {"red": 9, "blue": 2, "yellow": 1}})
+        assert status == 400 and b"team picks are locked" in body
+
+        # Unlock for final counts via API: counts accepted, phone still blocked.
+        status, body = call(base + "/api/teams/timer", {"action": "unlock_counts"})
+        assert status == 200
+        data = json.loads(body)
+        assert data["timer"]["frozen"] is True and data["timer"]["counts_unlocked"] is True
+
+        status, body = call(base + "/api/teams/counts", {"counts": {"1": {"red": 2}}})
+        assert status == 200
+        assert json.loads(body)["teams"][0]["score"] == 10
+
+        status, body = call(phone + "/api/signup", {
+            "id": team_id, "name": "Volt", "points": {"red": 9, "blue": 2, "yellow": 1}})
+        assert status == 400 and b"team picks are locked" in body
+
+        # /api/app reflects unlocked state too.
+        status, body = call(base + "/api/app")
+        assert status == 200 and json.loads(body)["timer"]["counts_unlocked"] is True
+
+        # Re-lock via API: counts rejected again, score stays 10.
+        status, body = call(base + "/api/teams/timer", {"action": "lock_counts"})
+        assert status == 200 and json.loads(body)["timer"]["counts_unlocked"] is False
+        status, body = call(base + "/api/teams/counts", {"counts": {"1": {"red": 4}}})
+        assert status == 400 and b"time is up" in body
+
+        # Reset clears frozen + unlocked state.
+        status, body = call(base + "/api/teams/timer", {"action": "reset"})
+        assert status == 200
+        timer = json.loads(body)["timer"]
+        assert timer["frozen"] is False and timer["counts_unlocked"] is False
+
+        status, page = call(base + "/howto")
+        assert status == 200
+        assert b"How to play RoboGame" in page
+        assert b"token value" in page and b"zone multiplier" in page
+        assert b"Robot controls" in page
+
+        with urllib.request.urlopen(base + "/") as reply:
+            shell = reply.read()
+            assert b'data-tab="howto"' in shell
+            assert b'id="timer"' in shell
+    finally:
+        app.shutdown()
+        store.stop()
