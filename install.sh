@@ -199,14 +199,25 @@ get_repo() {
 # -- distrobox: Ubuntu 26.04 with ROS inside, sharing home, screen and USB -----
 if [ "$box" = 1 ]; then
     step "distrobox"
-    pkg_refresh
-    has git || pkg_install git
+    need_box_pkgs=0
+    has git || need_box_pkgs=1
     if ! has distrobox || ! { has podman || has docker; }; then
-        pkg_install distrobox podman || die "Install distrobox and podman, then run this again."
+        need_box_pkgs=1
+    fi
+    if [ "$need_box_pkgs" = 1 ]; then
+        pkg_refresh
+        has git || pkg_install git
+        if ! has distrobox || ! { has podman || has docker; }; then
+            pkg_install distrobox podman || die "Install distrobox and podman, then run this again."
+        fi
     fi
     get_repo
-    if ! distrobox list 2>/dev/null | grep -qw "$BOX"; then
-        distrobox create --yes --name "$BOX" --image "$BOX_IMAGE"
+    if ! distrobox list --no-color 2>/dev/null | grep -qw "$BOX"; then
+        create_flags=(--yes --name "$BOX" --image "$BOX_IMAGE")
+        if [ -e /dev/nvidia0 ] || { has nvidia-smi && nvidia-smi >/dev/null 2>&1; }; then
+            create_flags+=(--nvidia)
+        fi
+        distrobox create "${create_flags[@]}"
     fi
     flags=(--dir "$dir" --no-menu --sim)
     [ "$cloudflared" = 1 ] || flags+=(--no-cloudflared)
