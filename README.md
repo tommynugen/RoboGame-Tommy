@@ -281,6 +281,35 @@ ros2 launch robogame_sim sim.launch.py autonomy:=true
 ros2 topic pub --once /robot_1/goal geometry_msgs/msg/Point "{x: 0.2, y: 0.3}"
 ```
 
+## The 2D match simulator (fast mode)
+
+`python3 -m robogame_sim.match_sim default --matches 1000 --policy greedy,random`
+(from `src/robogame_sim`; no ROS, no display) plays the token game on an
+editor layout and prints wins and mean scores per robot policy. Scoring is
+the Teams tab's own (`--ruleset V1` or `V2`). `--log DIR` writes each
+robot's position, velocity, heading and the tokens in each zone, as JSON
+lines. `--jobs N` uses N processes; `--seed` repeats a run. Plug in a
+strategy by adding a class with `act(obs)` to `match_sim.POLICIES`. The
+plan for a 3D fast mode, CAD robots and remote play is in
+`docs/specs/simulation.md`.
+
+Checked 2026-11-30: 12 new tests; 1000 matches run about 2,500 times
+faster than real time on one core; full pytest suite passes. The zones are
+a placeholder (three boxes on one edge) until the real ones are set.
+
+### Watch or play it in the browser
+
+`sim` (or `python3 -m robogame_sim.sim_server`, or `match_sim --play`) opens
+a page at http://127.0.0.1:8768/ that draws the arena, the pucks, zones,
+timer and score, and lets you drive a robot with W A S D or arrows (Space
+grabs, E drops) or the on-screen stick on a phone, against or beside the
+`greedy`, `random` and `idle` robots. Speeds: 1x, 4x, Fast. A finished
+match can download the same log as `--log`. No ROS or Gazebo needed.
+
+Checked 2026-11-30: `test_sim_server.py` (step API, human input, server,
+and the page's script run under node with a stub page); same seed gives the
+same score at 1x, 4x and Fast. Not yet tried in a real browser or on a phone.
+
 ## Chase another robot
 
 `chase_node` drives one robot after another. It reads both robots' true

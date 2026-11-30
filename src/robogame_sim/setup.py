@@ -14,7 +14,7 @@ setup(
                                  'app_log.html', 'vision.html',
                                  'upkeep.html', 'chase.html', 'setup.html',
                                  'teams.html', 'signup.html',
-                                 'gazebo.html', 'howto.html']},
+                                 'gazebo.html', 'howto.html', 'sim.html']},
     data_files=[
         ('share/ament_index/resource_index/packages',
             ['resource/' + package_name]),
@@ -40,6 +40,8 @@ setup(
             'sim_firmware = robogame_sim.sim_firmware:main',
             'robot_sdf = robogame_sim.robot_sdf:main',
             'racing_teleop = robogame_sim.racing_teleop:main',
+            'match_sim = robogame_sim.match_sim:main',
+            'sim = robogame_sim.sim_server:main',
             'chase_node = robogame_sim.chase_node:main',
             'fpv_toggle = robogame_sim.fpv_toggle:main',
             'controller_robots = robogame_sim.controller_robots:main',

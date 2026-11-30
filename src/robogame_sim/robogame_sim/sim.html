@@ -1,0 +1,366 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>2D match sim</title>
+<style>
+  /* The colours of the other tabs. */
+  :root {
+    --bg: #f4f5f7; --panel: #ffffff; --ink: #1d2433; --muted: #5d6677;
+    --line: #d9dde4; --accent: #2f5fb4; --accent-ink: #ffffff;
+    --good: #2e8b57; --warn: #a86a00; --bad: #d23c3c; --sky: #dfe6ee;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #14171d; --panel: #1c2028; --ink: #e6e9ef; --muted: #9aa3b2;
+      --line: #2e3440; --accent: #6d97e6; --accent-ink: #0d1117;
+      --good: #5cc28a; --warn: #e0a640; --bad: #f06b6b; --sky: #20252e;
+      color-scheme: dark;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+    display: flex; flex-direction: column; overflow: hidden;
+    touch-action: none; user-select: none; -webkit-user-select: none;
+  }
+  button, select, input {
+    font: inherit; color: var(--ink); background: var(--bg);
+    border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px;
+  }
+  button { cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button:disabled { opacity: .45; cursor: default; }
+  button.primary { background: var(--accent); color: var(--accent-ink);
+    border-color: var(--accent); font-weight: 600; }
+  button.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+  header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+    padding: 8px 14px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 16px; margin: 0 8px 0 0; }
+  #timer { font: 600 26px/1 ui-monospace, monospace; min-width: 4.2ch; }
+  #timer.low { color: var(--bad); }
+  #status { color: var(--muted); }
+  main { flex: 1; min-height: 0; display: flex; gap: 10px; padding: 10px; }
+  #stage { flex: 1; min-width: 0; position: relative; }
+  canvas { width: 100%; height: 100%; display: block; background: var(--sky);
+    border: 1px solid var(--line); border-radius: 8px; }
+  aside { width: 270px; overflow: auto; background: var(--panel);
+    border: 1px solid var(--line); border-radius: 8px; padding: 10px; }
+  aside h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .05em;
+    color: var(--muted); margin: 12px 0 4px; }
+  aside h2:first-child { margin-top: 0; }
+  table { border-collapse: collapse; width: 100%; }
+  td, th { padding: 2px 4px; text-align: left; font-weight: normal; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%;
+    margin-right: 4px; border: 1px solid #0006; vertical-align: -1px; }
+  .lead td { font-weight: 600; }
+  #banner { position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%);
+    background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+    padding: 14px 22px; text-align: center; box-shadow: 0 4px 24px #0003; }
+  #banner[hidden] { display: none; }
+  #banner b { font-size: 20px; }
+  #setup { display: grid; grid-template-columns: auto 1fr; gap: 4px 8px; align-items: center; }
+  #setup[hidden] { display: none; }
+  #keys { color: var(--muted); font-size: 12px; }
+  #pad { position: absolute; inset: auto 0 0 0; display: none; justify-content: space-between;
+    align-items: flex-end; padding: 14px; pointer-events: none; }
+  #pad > * { pointer-events: auto; }
+  #stick { width: 120px; height: 120px; border-radius: 50%; border: 2px solid var(--line);
+    background: #fff4; position: relative; }
+  #knob { position: absolute; width: 48px; height: 48px; border-radius: 50%;
+    background: var(--accent); opacity: .8; left: 36px; top: 36px; }
+  #acts { display: flex; gap: 10px; }
+  #acts button { width: 76px; height: 76px; border-radius: 50%; font-weight: 600; }
+  @media (pointer: coarse) { #pad { display: flex; } #keys { display: none; } }
+  @media (max-width: 760px) {
+    main { flex-direction: column; }
+    aside { width: auto; max-height: 38%; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>2D match sim</h1>
+  <span id="timer">2:00</span>
+  <span id="status"></span>
+  <span style="flex:1"></span>
+  <button id="go" class="primary">Start</button>
+  <span id="speeds">
+    <button data-speed="1">1x</button>
+    <button data-speed="4">4x</button>
+    <button data-speed="fast">Fast</button>
+  </span>
+  <button id="again">New match</button>
+  <button id="cfg">Setup</button>
+</header>
+<main>
+  <div id="stage">
+    <canvas id="view"></canvas>
+    <div id="banner" hidden></div>
+    <div id="pad">
+      <div id="stick"><div id="knob"></div></div>
+      <div id="acts"><button id="bdrop">Drop</button><button id="bgrab" class="primary">Grab</button></div>
+    </div>
+  </div>
+  <aside>
+    <h2>Score</h2>
+    <table id="scores"></table>
+    <h2>Tokens in the zones</h2>
+    <table id="zones"></table>
+    <h2>You carry</h2>
+    <div id="carry">nothing</div>
+    <div id="setup" hidden>
+      <label for="ruleset">Rules</label>
+      <select id="ruleset"><option>V1</option><option>V2</option></select>
+      <label for="layout">Arena</label><select id="layout"></select>
+      <label for="r0">Robot 1</label><select id="r0" class="rob"></select>
+      <label for="r1">Robot 2</label><select id="r1" class="rob"></select>
+      <label for="r2">Robot 3</label><select id="r2" class="rob"></select>
+      <label for="r3">Robot 4</label><select id="r3" class="rob"></select>
+      <label for="secs">Seconds</label><input id="secs" type="number" min="5" max="600" value="120">
+      <label for="seed">Seed</label><input id="seed" type="number" value="1">
+      <span></span><button id="apply" class="primary">Start new match</button>
+    </div>
+    <h2>Log</h2>
+    <a id="log" href="/api/log" download="match.jsonl">Download the match log</a>
+    <p id="keys">Drive: W A S D or arrows. Space grabs a puck in front, E drops what you carry.
+      Enter starts or pauses.</p>
+  </aside>
+</main>
+<script>
+"use strict";
+const COLOURS = {red: "#d23c3c", blue: "#2f6fe0", yellow: "#e8c32a", green: "#2e9b57"};
+const ROBOT_COLOURS = ["#ff7a00", "#8a3ffc", "#00a3a3", "#c2185b"];
+const $ = (id) => document.getElementById(id);
+const canvas = $("view"), ctx = canvas.getContext("2d");
+let arena = null, state = null, stateAt = 0, busy = false;
+let mine = 0;                      // index of the robot the keys drive
+const held = new Set();            // keys down
+let stick = {x: 0, y: 0};          // touch stick, -1 to 1
+let sent = {forward: 0, turn: 0}, sentAt = 0;
+
+function fmtTime(seconds) {
+  const s = Math.max(0, Math.ceil(seconds - 1e-9));
+  return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+}
+
+// The keys down and the stick make one drive command, -1 to 1 each way.
+function axes(keys, pad) {
+  const fwd = (keys.has("w") || keys.has("arrowup") ? 1 : 0) -
+              (keys.has("s") || keys.has("arrowdown") ? 1 : 0);
+  const turn = (keys.has("a") || keys.has("arrowleft") ? 1 : 0) -
+               (keys.has("d") || keys.has("arrowright") ? 1 : 0);
+  return {forward: fwd || -pad.y, turn: turn || -pad.x};
+}
+
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} : {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(body)});
+  const data = await r.json();
+  if (data.error) throw new Error(data.error);
+  return data;
+}
+
+function send(action) {
+  if (!state || state.policies[mine] !== "human") return;
+  const a = axes(held, stick);
+  const now = performance.now();
+  const changed = a.forward !== sent.forward || a.turn !== sent.turn;
+  // Say it again now and then while held: the server stops a robot it
+  // has not heard from, so a lost page cannot leave it driving.
+  if (!changed && !action && !((a.forward || a.turn) && now - sentAt > 200)) return;
+  sent = a; sentAt = now;
+  api("/api/input", {robot: mine, forward: a.forward, turn: a.turn, action}).catch(() => {});
+}
+
+addEventListener("keydown", (e) => {
+  if (e.target.matches("input, select")) return;
+  const k = e.key.toLowerCase();
+  if (e.repeat) { e.preventDefault(); return; }
+  if (k === " " || k === "e") { e.preventDefault(); send(k === " " ? "grab" : "drop"); return; }
+  if (k === "enter") { e.preventDefault(); $("go").click(); return; }
+  if ("wasd".includes(k) || k.startsWith("arrow")) { e.preventDefault(); held.add(k); send(); }
+});
+addEventListener("keyup", (e) => { held.delete(e.key.toLowerCase()); send(); });
+addEventListener("blur", () => { held.clear(); stick = {x: 0, y: 0}; send(); });
+setInterval(() => send(), 100);
+
+// Touch: a stick on the left, grab and drop on the right.
+(function () {
+  const pad = $("stick"), knob = $("knob");
+  let id = null;
+  const move = (e) => {
+    const r = pad.getBoundingClientRect();
+    let x = (e.clientX - r.left - r.width / 2) / (r.width / 2);
+    let y = (e.clientY - r.top - r.height / 2) / (r.height / 2);
+    const m = Math.hypot(x, y); if (m > 1) { x /= m; y /= m; }
+    stick = {x: Math.abs(x) < 0.15 ? 0 : x, y: Math.abs(y) < 0.15 ? 0 : y};
+    knob.style.left = (36 + x * 36) + "px"; knob.style.top = (36 + y * 36) + "px";
+    send();
+  };
+  pad.addEventListener("pointerdown", (e) => { id = e.pointerId; pad.setPointerCapture(id); move(e); });
+  pad.addEventListener("pointermove", (e) => { if (e.pointerId === id) move(e); });
+  const end = (e) => { if (e.pointerId !== id) return; id = null; stick = {x: 0, y: 0};
+    knob.style.left = knob.style.top = "36px"; send(); };
+  pad.addEventListener("pointerup", end); pad.addEventListener("pointercancel", end);
+  $("bgrab").addEventListener("pointerdown", () => send("grab"));
+  $("bdrop").addEventListener("pointerdown", () => send("drop"));
+})();
+
+// Buttons
+$("go").onclick = () => {
+  if (!state) return;
+  api("/api/speed", {speed: state.speed === "pause" ? (window.lastSpeed || "1") : "pause"});
+};
+for (const b of document.querySelectorAll("#speeds button")) b.onclick = () => {
+  window.lastSpeed = b.dataset.speed; api("/api/speed", {speed: b.dataset.speed});
+};
+$("again").onclick = () => api("/api/new", {});
+$("cfg").onclick = () => { $("setup").hidden = !$("setup").hidden; };
+$("apply").onclick = async () => {
+  const policies = [...document.querySelectorAll(".rob")].map((s) => s.value).filter((v) => v);
+  try {
+    await api("/api/new", {policies, ruleset: $("ruleset").value, layout: $("layout").value,
+      seconds: +$("secs").value, seed: +$("seed").value});
+    arena = await api("/api/arena");
+    $("setup").hidden = true;
+  } catch (e) { $("status").textContent = e.message; }
+};
+
+function fillSetup(layouts) {
+  $("layout").innerHTML = layouts.map((l) => `<option>${l}</option>`).join("");
+  document.querySelectorAll(".rob").forEach((s, i) => {
+    s.innerHTML = (i ? '<option value="">(none)</option>' : "") +
+      ["human", "greedy", "random", "idle"].map((p) => `<option>${p}</option>`).join("");
+  });
+}
+
+// Drawing
+function resize() {
+  const r = canvas.getBoundingClientRect(), d = devicePixelRatio || 1;
+  canvas.width = Math.round(r.width * d); canvas.height = Math.round(r.height * d);
+}
+addEventListener("resize", resize);
+
+function pose(r, age, factor) {
+  // Between server updates, carry a robot on along its velocity.
+  const t = Math.min(age, 0.1) * factor;
+  return {x: r.x + r.vx * t, y: r.y + r.vy * t};
+}
+
+function draw() {
+  requestAnimationFrame(draw);
+  if (!arena || !state) return;
+  const w = canvas.width, h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+  const pad = 8 * (devicePixelRatio || 1);
+  const px = Math.min(w, h) - 2 * pad, scale = px / arena.side;
+  const ox = (w - px) / 2, oy = (h - px) / 2;
+  const X = (x) => ox + x * scale, Y = (y) => oy + (arena.side - y) * scale;  // y up
+  ctx.fillStyle = "#b9bec7"; ctx.fillRect(ox, oy, px, px);
+  const c = arena.cell * scale;
+  for (const [cx, cy, kind, col, solid] of arena.cells) {
+    ctx.fillStyle = `rgb(${col[0]},${col[1]},${col[2]})`;
+    ctx.fillRect(ox + cx * c, Y((cy + 1) * arena.cell), c + 0.5, c + 0.5);
+    if (!solid) { ctx.fillStyle = "#0002"; ctx.fillRect(ox + cx * c, Y((cy + 1) * arena.cell), c, c); }
+  }
+  ctx.font = `${Math.max(11, 13 * (devicePixelRatio || 1))}px system-ui`;
+  ctx.textAlign = "center";
+  for (const [name, b] of Object.entries(arena.zones)) {
+    const x0 = X(b[0] / 100), x1 = X(b[2] / 100), y0 = Y(b[3] / 100), y1 = Y(b[1] / 100);
+    ctx.fillStyle = "#ffffff30"; ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+    ctx.strokeStyle = "#ffffffcc"; ctx.setLineDash([6, 4]); ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
+    ctx.setLineDash([]); ctx.fillStyle = "#fff"; ctx.fillText("Zone " + name, (x0 + x1) / 2, y0 + 16);
+  }
+  ctx.lineWidth = 1;
+  const pr = Math.max(3, arena.puck_radius * scale * 1.3);
+  for (const p of state.tokens) {
+    ctx.fillStyle = COLOURS[p.colour] || p.colour;
+    ctx.beginPath(); ctx.arc(X(p.x), Y(p.y), pr, 0, 7); ctx.fill();
+    ctx.strokeStyle = "#000a"; ctx.stroke();
+  }
+  const live = state.speed !== "pause" && !state.done && state.speed !== "fast";
+  const factor = live ? +state.speed : 0, age = (performance.now() - stateAt) / 1000;
+  state.robots.forEach((r, i) => {
+    const p = pose(r, age, factor), rr = arena.robot_radius * scale;
+    const x = X(p.x), y = Y(p.y), col = ROBOT_COLOURS[i % 4];
+    ctx.fillStyle = col; ctx.beginPath(); ctx.arc(x, y, rr, 0, 7); ctx.fill();
+    ctx.strokeStyle = i === mine && state.policies[i] === "human" ? "#fff" : "#000a";
+    ctx.lineWidth = i === mine ? 3 : 1.5; ctx.stroke();
+    ctx.strokeStyle = "#fff"; ctx.lineWidth = 3; ctx.beginPath();
+    ctx.moveTo(x, y); ctx.lineTo(x + Math.cos(r.heading) * rr * 1.5, y - Math.sin(r.heading) * rr * 1.5);
+    ctx.stroke();
+    r.carrying.forEach((colour, k) => {
+      ctx.fillStyle = COLOURS[colour] || colour; ctx.beginPath();
+      ctx.arc(x + (k - 1) * rr * 0.55, y + rr * 0.35, Math.max(2.5, rr * 0.26), 0, 7); ctx.fill();
+    });
+    ctx.fillStyle = "#fff"; ctx.strokeStyle = "#000b"; ctx.lineWidth = 3;
+    const label = state.policies[i] === "human" ? "YOU" : "R" + (i + 1);
+    ctx.strokeText(label, x, y - rr - 5); ctx.fillText(label, x, y - rr - 5);
+  });
+}
+
+function dot(colour) { return `<span class="dot" style="background:${COLOURS[colour] || colour}"></span>`; }
+
+function show() {
+  const s = state;
+  $("timer").textContent = fmtTime(s.seconds - s.time);
+  $("timer").classList.toggle("low", s.seconds - s.time <= 10);
+  $("status").textContent = `${s.ruleset} · seed ${s.seed} · ${s.layout}`;
+  $("go").textContent = s.done ? "Done" : s.speed === "pause" ? (s.time ? "Resume" : "Start") : "Pause";
+  $("go").disabled = s.done;
+  for (const b of document.querySelectorAll("#speeds button")) b.classList.toggle("on", b.dataset.speed === s.speed);
+  const best = Math.max(...s.scores);
+  $("scores").innerHTML = s.scores.map((v, i) => {
+    const who = s.policies[i] === "human" ? "You" : "Robot " + (i + 1) + " (" + s.policies[i] + ")";
+    return `<tr class="${v === best && !s.done ? "lead" : ""}"><td><span class="dot" style="background:${ROBOT_COLOURS[i % 4]}"></span>${who}</td><td class="n">${v}</td></tr>`;
+  }).join("");
+  const colours = s.colours;
+  const zones = Object.keys(arena.zones);
+  $("zones").innerHTML = "<tr><th></th>" + zones.map((z) => `<th class="n">${z}</th>`).join("") + "</tr>" +
+    colours.map((c) => `<tr><td>${dot(c)}${c}</td>` + zones.map((z) =>
+      `<td class="n">${(s.zone_tokens[z] || {})[c] || 0}</td>`).join("") + "</tr>").join("");
+  const me = s.robots[mine];
+  $("carry").innerHTML = me && me.carrying.length ? me.carrying.map(dot).join("") +
+    ` ${me.carrying.length} of ${arena.carry}` : "nothing";
+  const banner = $("banner");
+  if (s.done) {
+    const win = s.winner === null ? "A draw" : (s.policies[s.winner] === "human" ? "You win" : "Robot " + (s.winner + 1) + " wins");
+    banner.innerHTML = `<b>${win}</b><br>Final: ${s.scores.join(" - ")}<br><small>Press New match, or download the log.</small>`;
+    banner.hidden = false;
+  } else if (s.speed === "pause") {
+    banner.innerHTML = s.time ? "<b>Paused</b>" : "<b>Ready?</b><br>Press Start or Enter";
+    banner.hidden = false;
+  } else banner.hidden = true;
+  $("log").style.display = s.done ? "" : "none";
+  mine = Math.max(0, s.policies.indexOf("human"));
+}
+
+async function poll() {
+  if (busy) return;
+  busy = true;
+  try {
+    const s = await api("/api/state");
+    if (!arena || (state && s.layout !== state.layout)) arena = await api("/api/arena");
+    state = s; stateAt = performance.now(); show();
+  } catch (e) { $("status").textContent = "no connection: " + e.message; }
+  busy = false;
+}
+
+async function start() {
+  resize();
+  fillSetup(await api("/api/layouts"));
+  arena = await api("/api/arena");
+  setInterval(poll, 33);
+  requestAnimationFrame(draw);
+}
+if (typeof window !== "undefined" && !window.__TEST__) start();
+</script>
+</body>
+</html>
