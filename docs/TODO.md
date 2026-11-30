@@ -1,0 +1,33 @@
+# RoboGames-Fall-2026 To-Do
+
+Tracked tasks and features for the senior design capstone. Items here show up in AIO's AI Overview so you can launch agents directly on them.
+
+## Up Next
+
+<!-- Add meeting decisions and upcoming features here as `- [ ] ...` -->
+
+## Backlog
+
+## Done
+
+## Dec 2 Playtest
+
+- [x] MVP: count tokens per zone automatically from the overhead camera (color tracking) and feed the Teams score calculator, replacing typed counts (still to do: tune colours and zones on the real camera and pucks)
+- [x] MVP: match timer in the Gamemaster (start/pause/reset, visible countdown, freezes scores at time up)
+- [x] MVP: easy how-to-play instructions screen for players and capstone-day visitors (per ruleset)
+
+## Capstone: Up Next
+
+- [ ] Track robots from the overhead camera without AprilTags on them (research and prototype in the Vision tab)
+- [ ] Verify the Arch install on the Arch PC: ./install.sh (distrobox robogame box), build, pytest, Gamemaster and a headless Gazebo run; note results in README (replaces the earlier Docker item)
+- [ ] Automate scoring and data logging (2D sim already logs match data: match_sim --log; real-match logging still to do; builds on the token counter in token_count.py, which already feeds the Teams scores: extend it, don't rebuild; still to do: logging) (token value x zone multiplier; log robot position, velocity, heading, tokens per zone) using the overhead camera, token color tracking and AprilTags
+- [x] Build a robot simulation like the arena editor: drop in CAD files (STL now; add Onshape/Inventor/STEP formats) and test a robot in sim — done in #53
+
+## Capstone: Later
+
+- [ ] Add an Arch job (archlinux container) to the install GitHub workflow so the Arch path is tested in CI
+- [ ] Simulation: 2D fast mode DONE (match_sim.py, docs/specs/simulation.md); still to do: browser view, accurate 3D with its own fast mode (builds on the spec's slices 2 and 4)
+- [ ] Remote multiplayer: host a match and let others join and play remotely
+- [ ] Arena editor: support CAD formats beyond STL (e.g. STEP/OBJ/3MF from Onshape and Inventor)
+- [ ] Gather team + previous-team docs (Google Drive, Dropbox/Slack) for agents to reference
+- [ ] Stretch: deck out the arena with LED lights, sound and Jumbotrons after MVP/final deliverables
