@@ -196,6 +196,9 @@ class Teams:
         self.multipliers = list(MULTIPLIERS)
         self.v2_colours = list(V2_COLOURS)
         self.counts = {}  # zone: {colour: tokens there}
+        # "manual" (typed) or "camera" (the Vision tab's count, which
+        # keeps replacing counts). Typing a count goes back to manual.
+        self.counts_from = "manual"
         # id: {"name", "points" (V1), "picks" (V2), "updated"}
         self.teams = {}
         self.publish = None
@@ -254,7 +257,7 @@ class Teams:
         return {"tokens": list(self.tokens), "ruleset": self.ruleset,
                 "colours": self.colours(), "zones": list(ZONES),
                 "multipliers": list(self.multipliers),
-                "counts": self.counts,
+                "counts": self.counts, "counts_from": self.counts_from,
                 "teams": [{"name": team["name"],
                            "points": dict(team.get("points", {})),
                            "picks": team.get("picks"),
@@ -359,7 +362,31 @@ class Teams:
         with self.lock:
             self.counts = parse_counts(counts, self.all_colours(),
                                        strict=True)
+            if self.counts_from == "camera":
+                self.counts_from = "manual"
+                self.say("Counts typed by hand; the camera count is off")
             self.save()
+
+    def set_counts_from(self, source):
+        """"camera" lets the Vision tab's token count replace the counts;
+        "manual" keeps what is typed."""
+        if source not in ("manual", "camera"):
+            raise ValueError("counts come from manual or camera")
+        with self.lock:
+            if source != self.counts_from:
+                self.say(f"Token counts from the {source}")
+            self.counts_from = source
+
+    def camera_counts(self, counts):
+        """The Vision tab's count, {zone: {colour: n}}. Used only while
+        the counts come from the camera; colours and zones not known are
+        left out."""
+        with self.lock:
+            if self.counts_from != "camera":
+                return
+            clean = parse_counts(counts, self.all_colours())
+            if clean != self.counts:
+                self.counts = clean
 
     def listed(self):
         return sorted(self.teams.values(), key=lambda t: t["updated"])
@@ -564,6 +591,7 @@ class Teams:
                     "v2_colours": list(self.v2_colours),
                     "colours": self.colours(), "zones": list(ZONES),
                     "counts": self.counts, "max_count": MAX_COUNT,
+                    "counts_from": self.counts_from,
                     "teams": [{"id": key, **team,
                                "score": self.score(team)}
                               for key, team in
@@ -589,6 +617,9 @@ class Teams:
                 return 200, self.state()
             if path == "/api/teams/counts":
                 self.set_counts(read_body().get("counts", {}))
+                return 200, self.state()
+            if path == "/api/teams/counts_from":
+                self.set_counts_from(read_body().get("source"))
                 return 200, self.state()
             if path == "/api/teams/remove":
                 self.remove(read_body().get("id"))

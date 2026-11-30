@@ -139,7 +139,10 @@
       <h2>Score calculator</h2>
       <button id="calc-clear">Clear tokens</button>
     </div>
-    <p>Tokens of each colour in each zone. Scores update as you type.</p>
+    <label class="row"><input type="checkbox" id="calc-camera">
+      Count from the overhead camera (Vision tab, Count tokens)</label>
+    <p>Tokens of each colour in each zone. Scores update as you type. Typing
+      a count switches the camera off, so you can always override it.</p>
     <div class="wide"><table id="calc"></table></div>
     <p id="calc-note"></p>
   </section>
@@ -342,6 +345,7 @@ function paintCalc(state) {
     });
     table.replaceChildren(head, ...rows);
   }
+  $("calc-camera").checked = state.counts_from === "camera";
   if (table.contains(document.activeElement)) return;
   for (const input of table.querySelectorAll("input")) {
     const count = (state.counts[input.dataset.zone] || {})[input.dataset.colour];
@@ -405,6 +409,12 @@ $("v2-rules").addEventListener("submit", (event) => {
   event.preventDefault();
   rules({ multipliers: $("multipliers").value, colours: $("v2-colours").value },
         "Saved. Phones see the new choices when they reload.");
+});
+$("calc-camera").addEventListener("change", async () => {
+  try {
+    paint(await call("/api/teams/counts_from",
+      { source: $("calc-camera").checked ? "camera" : "manual" }));
+  } catch (error) { $("calc-note").textContent = error.message; }
 });
 $("calc-clear").addEventListener("click", async () => {
   if (!await askYes("Clear every zone's tokens?", "Clear", true)) return;

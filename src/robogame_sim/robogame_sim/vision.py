@@ -24,6 +24,7 @@ Needs OpenCV with its aruco module (python3-opencv on Ubuntu). Without it
 the tab says so, and still shows /arena/tags.
 """
 
+import copy
 import json
 import math
 import os
@@ -36,6 +37,8 @@ try:
     import numpy as np
 except ImportError:  # the tab says so
     cv2 = np = None
+
+from robogame_sim import token_count
 
 PAGE_NAME = "vision.html"
 TOPIC = "/arena/tags"
@@ -215,6 +218,13 @@ def draw(frame, tags, corners, settings):
                     cv2.FONT_HERSHEY_SIMPLEX, 0.6, colour, 2)
 
 
+# The test camera's tokens: (share across, share down), colour in BGR.
+TEST_TOKENS = [((0.15, 0.2), (0, 0, 220)), ((0.2, 0.7), (0, 0, 220)),
+               ((0.5, 0.5), (220, 60, 0)), ((0.55, 0.15), (0, 220, 220)),
+               ((0.85, 0.3), (220, 60, 0)), ((0.8, 0.8), (0, 220, 220)),
+               ((0.9, 0.6), (0, 0, 220))]
+
+
 class TestCamera:
     """A made-up arena seen from above: the four corner tags and robot tag
     5 going round the middle, for trying the tab with no camera."""
@@ -255,6 +265,11 @@ class TestCamera:
                   x - pad:x + self.size + pad] = 255
             frame[y:y + self.size, x:x + self.size] = \
                 images[tag][:, :, None]
+        # Tokens in the arena: red, blue and yellow pucks that stay put.
+        inner = right + self.size - margin
+        for (u, v), colour in TEST_TOKENS:
+            centre = (int(margin + u * inner), int(margin + v * inner))
+            cv2.circle(frame, centre, max(4, self.size // 5), colour, -1)
         time.sleep(1 / 30)
         return True, frame
 
@@ -340,6 +355,14 @@ class Vision:
         self.running = threading.Event()
         self.publish = None
         self.topic_count = 0
+        # Token counting: the colours and zones, whether it runs, what it
+        # found, and who is told the counts (the Teams tab).
+        self.tokens = copy.deepcopy(token_count.DEFAULTS)
+        self.tokens_on = False
+        self.token_counts = {}
+        self.token_found = []
+        self.matrix = None  # the last px to cm matrix, kept if a tag is hidden
+        self.on_counts = None
 
     def say(self, text, level="info"):
         if self.book is not None:
@@ -432,18 +455,39 @@ class Vision:
         corners_px, ids = detector.find(grey)
         tags, corners = tags_from_corners(corners_px, ids, settings)
         draw(frame, tags, corners, settings)
+        counts, found = self.count_tokens(frame, corners, settings)
         ok, jpeg = cv2.imencode(
             ".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, settings["jpeg_quality"]])
         if self.publish is not None:
             self.publish(tags)
         with self.new_frame:
             self.tags, self.corners = tags, corners
+            self.token_counts, self.token_found = counts, found
             self.tags_at = time.monotonic()
             self.tags_from = "camera"
             if ok:
                 self.jpeg = jpeg.tobytes()
                 self.frame_number += 1
             self.new_frame.notify_all()
+
+    def count_tokens(self, frame, corners, settings):
+        """Counts the tokens in frame when that is on and the arena is
+        known, draws them on frame, and tells on_counts. Gives (counts,
+        found). The arena's last place is used when a corner tag is
+        hidden for a moment (a robot or a hand over it)."""
+        if not self.tokens_on:
+            return {}, []
+        if corners:
+            self.matrix = arena_matrix(corners, settings["arena_cm"])
+        if self.matrix is None:
+            return {}, []
+        tokens = self.tokens
+        flat = token_count.top_down(frame, self.matrix, settings["arena_cm"])
+        counts, found = token_count.count_tokens(flat, tokens)
+        token_count.draw_overlay(frame, self.matrix, tokens, found, counts)
+        if self.on_counts is not None:
+            self.on_counts(counts)
+        return counts, found
 
     def wait_frame(self, after, timeout=2.0):
         """The next JPEG after frame number after: (number, jpeg), or
@@ -476,6 +520,10 @@ class Vision:
                                    for c in CORNER_TAGS),
                 "tags": tags,
                 "settings": dict(self.settings),
+                "tokens": {"on": self.tokens_on, "config": self.tokens,
+                           "counts": self.token_counts,
+                           "found": len(self.token_found),
+                           "arena_known": self.matrix is not None},
             }
 
     def change(self, asked):
@@ -489,6 +537,21 @@ class Vision:
         self.settings = settings
         if restart:
             self.start()
+
+    def change_tokens(self, asked):
+        """Changes the token colours and zones, or turns counting on or
+        off ({"on": true}); the rest is as token_count.clean_config."""
+        asked = dict(asked)
+        on = asked.pop("on", None)
+        config = token_count.clean_config(asked, self.tokens)
+        if on is not None and not isinstance(on, bool):
+            raise ValueError("on is true or false")
+        self.tokens = config
+        if on is not None and on != self.tokens_on:
+            self.tokens_on = on
+            if not on:
+                self.token_counts, self.token_found = {}, []
+            self.say("token counting " + ("on" if on else "off"))
 
     def cameras(self):
         """The cameras to pick from: those connected, the one in use (it
@@ -524,6 +587,8 @@ class Vision:
                 self.stop()
             elif path == "/api/vision":
                 self.change(read_body())
+            elif path == "/api/vision/tokens":
+                self.change_tokens(read_body())
             else:
                 return None
         except (RuntimeError, ValueError) as error:
