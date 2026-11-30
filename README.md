@@ -743,6 +743,32 @@ GET `/api/vision` (state and tags), `/api/vision/cameras`,
 `/vision/frame.jpg`, POST `/api/vision` (settings),
 `/api/vision/start` and `/api/vision/stop`.
 
+### Counting tokens from the camera
+
+The Vision tab's Tokens card counts the coloured pucks in each zone
+(`token_count.py`). With the four corner tags in view, the picture is
+flattened to a top-down arena at 4 px to the cm. Each colour is a hue,
+saturation and value range (red wraps round hue 0); blobs of token size
+(2 to 25 cm squared by default) are counted in the zone rectangle their
+centre is in. Zones are `[x0, y0, x1, y1]` in cm from the arena's top left
+corner, three strips by default. Colours, zones and sizes are edited on the
+card and apply at once; they are kept only until the app closes. White rings
+and per-zone totals are drawn on the live picture, a red ring is a token
+outside every zone, and the card lists the counts. If a corner tag is hidden
+for a moment the arena's last place is used.
+
+Press Count tokens, then tick "Count from the overhead camera" in the Teams
+tab's score calculator. The counts then replace the typed ones and the
+scores follow. Typing any count in the calculator (or Clear tokens) turns
+the camera off again, so typed counts always win; it starts off after every
+restart. API: `/api/vision/tokens` (colours, zones, min_area, max_area,
+on) and `/api/teams/counts_from` (`{"source": "camera" | "manual"}`).
+
+Checked 2026-11-30: tests (`test_token_count.py`: counts by colour and zone,
+red across hue 0, size limits, calibration checks, camera counts into V1
+and V2 scores, typing overriding the camera, the test camera end to end).
+Not yet tuned on the real arena camera or its pucks.
+
 Checked 2026-11-04: tests (`test_vision.py`: cm mapping and heading, the
 test camera end to end, the routes and stream over HTTP) and the tab in
 Chromium, light and dark, on the `test` camera without ROS, at 20 fps.

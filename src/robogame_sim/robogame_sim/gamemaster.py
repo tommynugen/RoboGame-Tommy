@@ -448,6 +448,7 @@ def main(args=None):
                             port=options.signup_port)
     if console is not None:
         teams.attach(console)
+    vision.on_counts = teams.camera_counts
     teams.serve()
     # The page's Quit button sets this; the finally below then stops it all.
     quitting = threading.Event()

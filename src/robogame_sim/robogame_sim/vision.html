@@ -162,6 +162,32 @@
         on facing another way than the robot.</p>
     </section>
     <section>
+      <h2>Tokens</h2>
+      <div class="bar">
+        <button id="tok-on" class="primary">Count tokens</button>
+        <span id="tok-status" role="status"></span>
+      </div>
+      <div id="tok-counts"><p class="empty">Counting is off.</p></div>
+      <form id="tok-form" class="map">
+        <h3>Colours (hue 0 to 179, the rest 0 to 255)</h3>
+        <div id="tok-colours"></div>
+        <h3>Zones, cm from the arena's top left corner</h3>
+        <div id="tok-zones"></div>
+        <h3>Token size, cm squared</h3>
+        <label>Smallest <input type="number" id="tok-min" step="0.5"></label>
+        <label>Largest <input type="number" id="tok-max" step="0.5"></label>
+        <div class="bar">
+          <button type="submit" class="primary">Apply</button>
+        </div>
+      </form>
+      <p>Needs the four corner tags in view. White rings on the picture are
+        tokens counted; a red ring is a token outside every zone. The counts
+        go to the Teams tab's score calculator when it is set to the camera.
+        Hue 170 to 8 wraps round through 0, as red does. If a colour is
+        missed, lower its saturation or value; if the floor is counted,
+        raise them.</p>
+    </section>
+    <section>
       <h2>Settings</h2>
       <form id="settings">
         <h3>Arena</h3>
@@ -391,12 +417,99 @@ function plan() {
   }
 }
 
+const TOKEN_KEYS = ["hue_min", "hue_max", "sat_min", "val_min"];
+let tokFilled = false;
+
+function fillTokens(tokens) {
+  const colours = $("tok-colours"), zones = $("tok-zones");
+  colours.replaceChildren(...Object.entries(tokens.config.colours).map(
+    ([name, ranges]) => {
+      const row = document.createElement("div");
+      row.className = "tok-colour"; row.dataset.name = name;
+      row.append(name + " ");
+      for (const key of TOKEN_KEYS) {
+        const input = document.createElement("input");
+        input.type = "number"; input.dataset.key = key; input.value = ranges[key];
+        input.title = key; input.setAttribute("aria-label", `${name} ${key}`);
+        input.style.width = "4.5em";
+        row.append(input);
+      }
+      return row;
+    }));
+  zones.replaceChildren(...Object.entries(tokens.config.zones).map(
+    ([zone, box]) => {
+      const row = document.createElement("div");
+      row.className = "tok-zone"; row.dataset.zone = zone;
+      row.append(`Zone ${zone} x0 y0 x1 y1 `);
+      for (const value of box) {
+        const input = document.createElement("input");
+        input.type = "number"; input.step = "any"; input.value = value;
+        input.style.width = "5em";
+        row.append(input);
+      }
+      return row;
+    }));
+  $("tok-min").value = tokens.config.min_area;
+  $("tok-max").value = tokens.config.max_area;
+  tokFilled = true;
+}
+
+function paintTokens() {
+  const tokens = state.tokens;
+  if (!tokFilled) fillTokens(tokens);
+  $("tok-on").textContent = tokens.on ? "Stop counting" : "Count tokens";
+  const box = $("tok-counts");
+  if (!tokens.on) {
+    box.replaceChildren(Object.assign(document.createElement("p"),
+      {className: "empty", textContent: "Counting is off."}));
+    $("tok-status").textContent = "";
+    return;
+  }
+  $("tok-status").textContent = tokens.arena_known
+    ? `${tokens.found} tokens seen` : "Waiting for the four corner tags";
+  const lines = Object.keys(tokens.config.zones).map((zone) => {
+    const row = tokens.counts[zone] || {};
+    const text = Object.entries(row).map(([c, n]) => `${n} ${c}`).join(", ");
+    return `Zone ${zone}: ${text || "none"}`;
+  });
+  const list = document.createElement("p");
+  list.innerText = lines.join("\n");
+  box.replaceChildren(list);
+}
+
+function tokenBody() {
+  const colours = {}, zones = {};
+  for (const row of document.querySelectorAll(".tok-colour")) {
+    const ranges = {};
+    for (const input of row.querySelectorAll("input")) {
+      ranges[input.dataset.key] = Number(input.value);
+    }
+    colours[row.dataset.name] = ranges;
+  }
+  for (const row of document.querySelectorAll(".tok-zone")) {
+    zones[row.dataset.zone] = [...row.querySelectorAll("input")]
+      .map((input) => Number(input.value));
+  }
+  return {colours, zones, min_area: Number($("tok-min").value),
+          max_area: Number($("tok-max").value)};
+}
+
+async function tokenCall(body) {
+  try {
+    state = await call("/api/vision/tokens", body);
+    tokFilled = false;
+    await poll();
+  } catch (error) {
+    say(error.message, true);
+  }
+}
+
 async function poll() {
   try {
     state = await call("/api/vision");
     try { tagRobots = await call("/api/tag_robots"); } catch (e) {}
     if (!formFilled) fillForm(state.settings);
-    showFeed(); chips(); table(); maps(); plan();
+    showFeed(); paintTokens(); chips(); table(); maps(); plan();
     if (state.error) say(`Camera stopped: ${state.error}`, true);
     else if (state.running) say(`${state.tags.length} tags`);
     else if (state.tags_from === "topic") say("From apriltag_node");
@@ -468,6 +581,12 @@ $("settings").addEventListener("submit", (event) => {
   for (const key of NUMBERS) body[key] = Number($(key).value);
   for (const key of CHECKS) body[key] = $(key).checked;
   act("/api/vision", body);
+});
+$("tok-on").addEventListener("click", () => tokenCall(
+  {on: !state.tokens.on}));
+$("tok-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  tokenCall(tokenBody());
 });
 $("tag-form").addEventListener("submit", (event) => {
   event.preventDefault();
