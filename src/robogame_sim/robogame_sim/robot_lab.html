@@ -1,0 +1,481 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Robot lab</title>
+<style>
+  /* The colours of the other tabs. */
+  :root {
+    --bg: #f4f5f7; --panel: #ffffff; --ink: #1d2433; --muted: #5d6677;
+    --line: #d9dde4; --accent: #2f5fb4; --accent-ink: #ffffff;
+    --good: #2e8b57; --warn: #a86a00; --bad: #d23c3c; --sky: #dfe6ee;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #14171d; --panel: #1c2028; --ink: #e6e9ef; --muted: #9aa3b2;
+      --line: #2e3440; --accent: #6d97e6; --accent-ink: #0d1117;
+      --good: #5cc28a; --warn: #e0a640; --bad: #f06b6b; --sky: #20252e;
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #14171d; --panel: #1c2028; --ink: #e6e9ef; --muted: #9aa3b2;
+    --line: #2e3440; --accent: #6d97e6; --accent-ink: #0d1117;
+    --good: #5cc28a; --warn: #e0a640; --bad: #f06b6b; --sky: #20252e;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  button, select, input {
+    font: inherit; color: var(--ink); background: var(--bg);
+    border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px; }
+  input { width: 100%; }
+  button { cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button:disabled { opacity: .45; cursor: default; }
+  button.primary { background: var(--accent); color: var(--accent-ink);
+                   border-color: var(--accent); font-weight: 600; }
+  main { display: grid; grid-template-columns: 340px 1fr; gap: 12px;
+         padding: 12px; align-items: start; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  section { background: var(--panel); border: 1px solid var(--line);
+            border-radius: 8px; padding: 12px; margin-bottom: 12px; }
+  h2 { font-size: 15px; margin: 0 0 8px; }
+  label { display: block; margin: 6px 0 2px; color: var(--muted);
+          font-size: 12px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .row > * { flex: 1; min-width: 90px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 8px; }
+  #drop { border: 2px dashed var(--line); border-radius: 8px; padding: 16px;
+          text-align: center; color: var(--muted); cursor: pointer; }
+  #drop.over { border-color: var(--accent); color: var(--ink); }
+  .note { color: var(--warn); font-size: 12px; margin-top: 6px; }
+  .error { color: var(--bad); font-size: 12px; margin-top: 6px; }
+  .muted { color: var(--muted); font-size: 12px; }
+  canvas { width: 100%; max-width: 760px; aspect-ratio: 1; display: block;
+           background: var(--sky); border: 1px solid var(--line);
+           border-radius: 8px; }
+  #stats { font-variant-numeric: tabular-nums; margin: 8px 0; }
+  table { border-collapse: collapse; width: 100%; }
+  td, th { text-align: left; padding: 3px 6px;
+           border-bottom: 1px solid var(--line); }
+</style>
+</head>
+<body>
+<main>
+<div>
+  <section>
+    <h2>Robot CAD</h2>
+    <div id="drop" tabindex="0">Drop the robot's STL here, or click to pick
+      it.<br><span class="muted">Onshape and Inventor: export as STL
+      (STEP, OBJ and 3MF come later).</span></div>
+    <input id="file" type="file" accept=".stl" hidden>
+    <div class="grid2">
+      <div><label for="name">Name</label><input id="name" value="robot"></div>
+      <div><label for="drivetrain">Drivetrain</label>
+        <select id="drivetrain" style="width:100%"></select></div>
+      <div><label for="wheel_diameter">Wheel diameter (mm)</label>
+        <input id="wheel_diameter" type="number" value="65" step="1"></div>
+      <div><label for="track_width">Track width (mm)</label>
+        <input id="track_width" type="number" value="140" step="1"></div>
+      <div><label for="mass">Mass (kg)</label>
+        <input id="mass" type="number" value="1.5" step="0.1"></div>
+      <div><label for="max_rpm">Wheel speed (rpm)</label>
+        <input id="max_rpm" type="number" value="150" step="5"></div>
+      <div><label for="length">Length (mm)</label>
+        <input id="length" type="number" value="180" step="1"></div>
+      <div><label for="width">Width (mm)</label>
+        <input id="width" type="number" value="160" step="1"></div>
+      <div><label for="units">File units</label>
+        <select id="units" style="width:100%"></select></div>
+      <div><label for="up">Up axis</label>
+        <select id="up" style="width:100%"><option>z</option>
+          <option>y</option></select></div>
+      <div><label for="forward">Robot faces</label>
+        <select id="forward" style="width:100%"><option>+x</option>
+          <option>+y</option><option>-x</option><option>-y</option>
+          </select></div>
+      <div><label for="axle_offset">Axle ahead of middle (mm)</label>
+        <input id="axle_offset" type="number" value="0" step="1"></div>
+    </div>
+    <p class="muted">With no file, the footprint is a length x width box.
+      Length and width are checked against the file's size.</p>
+    <div class="row">
+      <button id="save" class="primary">Save robot</button>
+      <button id="remove">Delete</button>
+    </div>
+    <div id="notes"></div>
+  </section>
+  <section>
+    <h2>Saved robots</h2>
+    <div id="list" class="muted">None yet.</div>
+  </section>
+</div>
+<div>
+  <section>
+    <h2>Arena and footprint</h2>
+    <div class="row">
+      <div><label for="robot">Robot</label>
+        <select id="robot" style="width:100%"></select></div>
+      <div><label for="layout">Arena</label>
+        <select id="layout" style="width:100%"></select></div>
+      <div><label for="opponent">Opponent (CPU)</label>
+        <select id="opponent" style="width:100%"></select></div>
+      <div><label for="ruleset">Scoring</label>
+        <select id="ruleset" style="width:100%"><option>V1</option>
+          <option>V2</option></select></div>
+    </div>
+    <p></p>
+    <canvas id="view" width="760" height="760"></canvas>
+    <div id="stats" class="muted">Pick a robot to see its footprint over
+      the arena. Press Drive to play it.</div>
+    <div class="row">
+      <button id="drive" class="primary">Drive</button>
+      <button id="pause" disabled>Pause</button>
+      <button id="stop" disabled>Stop</button>
+    </div>
+    <p class="muted">Keys: arrows or WASD to drive, Q and E to slide
+      sideways (mecanum), Space to grab a puck, X to drop. Gamepad: left
+      stick drives, right stick x turns, bumpers slide, A grabs, B drops.
+      Stopping saves the position, velocity, heading and tokens per zone
+      log.</p>
+  </section>
+  <section>
+    <h2>Fast mode: many matches, no drawing</h2>
+    <div class="row">
+      <div><label for="policy">Script for the robot</label>
+        <select id="policy" style="width:100%"></select></div>
+      <div><label for="matches">Matches</label>
+        <input id="matches" type="number" value="50" min="1"></div>
+      <div><label for="seconds">Seconds each</label>
+        <input id="seconds" type="number" value="120" min="5"></div>
+    </div>
+    <p><button id="run" class="primary">Run</button>
+      <label style="display:inline"><input id="logfast" type="checkbox"
+        style="width:auto"> save the first match's log</label></p>
+    <div id="fast" class="muted"></div>
+  </section>
+</div>
+</main>
+<script src="dialogs.js"></script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const api = async (path, body) => {
+  const reply = await fetch(path, body === undefined ? {} : {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(body)});
+  const data = await reply.json();
+  if (!reply.ok) throw new Error(data.error || reply.status);
+  return data;
+};
+const fill = (select, items, keep) => {
+  const was = keep && select.value;
+  select.replaceChildren(...items.map(v => Object.assign(
+    document.createElement("option"), {value: v, textContent: v})));
+  if (was && items.includes(was)) select.value = was;
+};
+const MM = ["wheel_diameter", "track_width", "length", "width",
+            "axle_offset"];
+const NUM = ["mass", "max_rpm"];
+let fileName = "", fileData = "", state = {robots: []}, arena = null;
+let live = null, outline = null;
+
+function config() {
+  const c = {name: $("name").value, drivetrain: $("drivetrain").value,
+             units: $("units").value, up: $("up").value,
+             forward: $("forward").value};
+  for (const k of MM) c[k] = Number($(k).value) / 1000;
+  for (const k of NUM) c[k] = Number($(k).value);
+  if (fileData) { c.filename = fileName; c.data = fileData; }
+  return c;
+}
+function message(text, kind) {
+  $("notes").replaceChildren(...(text ? [Object.assign(
+    document.createElement("div"), {className: kind, textContent: text})]
+    : []));
+}
+
+async function load() {
+  state = await api("/api/robots");
+  fill($("drivetrain"), state.drivetrains, true);
+  fill($("units"), state.units, true);
+  fill($("layout"), state.layouts, true);
+  fill($("opponent"), ["none", ...state.policies], true);
+  fill($("policy"), state.policies, true);
+  if (!$("opponent").dataset.set) {
+    $("opponent").value = "greedy"; $("opponent").dataset.set = 1;
+    $("policy").value = "greedy";
+    if (state.layouts.includes("default")) $("layout").value = "default";
+  }
+  fill($("robot"), state.robots.map(r => r.name), true);
+  $("list").replaceChildren(state.robots.length ? table() :
+    document.createTextNode("None yet."));
+  await pick();
+}
+function table() {
+  const t = document.createElement("table");
+  t.innerHTML = "<tr><th>Name</th><th>Drive</th><th>Size</th>" +
+    "<th>Top speed</th></tr>";
+  for (const r of state.robots) {
+    const row = t.insertRow();
+    [r.name, r.drivetrain, `${(r.length * 100).toFixed(1)} x ` +
+      `${(r.width * 100).toFixed(1)} cm`, `${r.top_speed} m/s`]
+      .forEach(v => row.insertCell().textContent = v);
+    row.onclick = () => { $("robot").value = r.name; pick(); };
+    row.style.cursor = "pointer";
+  }
+  return t;
+}
+async function pick() {
+  const robot = state.robots.find(r => r.name === $("robot").value);
+  outline = robot ? robot.corners : null;
+  arena = await api("/api/robots/arena?layout=" +
+                    encodeURIComponent($("layout").value || "default"));
+  if (!live) {
+    const r = robot;
+    $("stats").textContent = r ? `${r.name}: ${r.drivetrain}, ` +
+      `${(r.length * 100).toFixed(1)} x ${(r.width * 100).toFixed(1)} cm, ` +
+      `top speed ${r.top_speed} m/s, turns ${r.top_turn} rad/s, ` +
+      `${r.corners.length} corners.` : "No robot saved yet.";
+    draw(null);
+  }
+}
+
+// -- drawing ------------------------------------------------------------
+const view = $("view"), g = view.getContext("2d");
+const COLOURS = {red: "#d23c3c", blue: "#2f5fb4", yellow: "#d8b400",
+                 green: "#2e8b57", purple: "#8b3fb4", white: "#eee"};
+function draw(frame) {
+  if (!arena) return;
+  const k = view.width / arena.side;
+  const X = x => x * k, Y = y => view.height - y * k;  // y up
+  const css = getComputedStyle(document.documentElement);
+  g.clearRect(0, 0, view.width, view.height);
+  g.fillStyle = css.getPropertyValue("--panel");
+  g.fillRect(0, 0, view.width, view.height);
+  for (const [name, z] of Object.entries(arena.zones)) {
+    g.fillStyle = "rgba(47,95,180,.12)";
+    g.fillRect(X(z[0] / 100), Y(z[3] / 100), (z[2] - z[0]) * k / 100,
+               (z[3] - z[1]) * k / 100);
+    g.fillStyle = css.getPropertyValue("--muted");
+    g.font = "14px system-ui";
+    g.fillText("zone " + name, X(z[0] / 100) + 6, Y(z[3] / 100) + 16);
+  }
+  g.fillStyle = "#6b7280";
+  for (const [x, y, s] of arena.blocked)
+    g.fillRect(X(x), Y(y + s), s * k, s * k);
+  const poly = (pts, fill, stroke) => {
+    g.beginPath();
+    pts.forEach(([x, y], i) => i ? g.lineTo(X(x), Y(y))
+                                 : g.moveTo(X(x), Y(y)));
+    g.closePath();
+    if (fill) { g.fillStyle = fill; g.fill(); }
+    g.strokeStyle = stroke; g.lineWidth = 2; g.stroke();
+  };
+  if (!frame) {
+    // The footprint at the first start spot, to see it against the walls.
+    if (outline) poly(outline.map(([x, y]) =>
+      [x + arena.side * 0.5, y + arena.side * 0.5]),
+      "rgba(47,95,180,.35)", "#2f5fb4");
+    return;
+  }
+  for (const [x, y, colour] of frame.tokens) {
+    g.beginPath(); g.arc(X(x), Y(y), 0.0125 * k, 0, 7);
+    g.fillStyle = COLOURS[colour] || "#888"; g.fill();
+  }
+  frame.robots.forEach((r, i) => {
+    poly(r.outline, i ? "rgba(210,60,60,.35)" : "rgba(47,95,180,.45)",
+         i ? "#d23c3c" : "#2f5fb4");
+    g.beginPath();   // heading tick
+    g.moveTo(X(r.x), Y(r.y));
+    g.lineTo(X(r.x + Math.cos(r.heading) * 0.06),
+             Y(r.y + Math.sin(r.heading) * 0.06));
+    g.strokeStyle = "#fff"; g.lineWidth = 3; g.stroke();
+  });
+}
+
+// -- CAD drop and save --------------------------------------------------
+async function takeFile(file) {
+  if (!file) return;
+  fileName = file.name;
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let text = "";
+  for (let i = 0; i < bytes.length; i += 0x8000)
+    text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  fileData = btoa(text);
+  if ($("name").value === "robot")
+    $("name").value = file.name.replace(/\.[^.]*$/, "");
+  $("drop").firstChild.textContent = `${file.name} (${(bytes.length / 1024)
+    .toFixed(0)} KB). Drop another to replace it. `;
+  await preview();
+}
+async function preview() {
+  try {
+    const r = await api("/api/robots/preview", config());
+    outline = r.robot.corners;
+    if ($("units").value === "auto") $("units").dataset.guess = r.robot.units;
+    $("length").value = Math.round(r.robot.length * 1000);
+    $("width").value = Math.round(r.robot.width * 1000);
+    message(r.notes.join(" ") || `Footprint: ${r.robot.corners.length} ` +
+      `corners, ${(r.robot.length * 100).toFixed(1)} x ` +
+      `${(r.robot.width * 100).toFixed(1)} cm, file units ` +
+      `${r.robot.units}.`, r.notes.length ? "note" : "muted");
+    $("stats").textContent = "Footprint preview (not saved yet).";
+    draw(null);
+  } catch (error) { message(error.message, "error"); }
+}
+const drop = $("drop");
+drop.onclick = () => $("file").click();
+$("file").onchange = () => takeFile($("file").files[0]);
+drop.ondragover = e => { e.preventDefault(); drop.classList.add("over"); };
+drop.ondragleave = () => drop.classList.remove("over");
+drop.ondrop = e => {
+  e.preventDefault(); drop.classList.remove("over");
+  takeFile(e.dataTransfer.files[0]);
+};
+for (const id of ["units", "up", "forward", "axle_offset"])
+  $(id).onchange = () => fileData && preview();
+
+$("save").onclick = async () => {
+  try {
+    const r = await api("/api/robots/import", config());
+    message(`Saved ${r.robot.name}.`, "muted");
+    await load();
+    $("robot").value = r.robot.name; await pick();
+  } catch (error) { message(error.message, "error"); }
+};
+$("remove").onclick = async () => {
+  const name = $("robot").value;
+  if (!name || !await askYes(`Delete the robot ${name}?`)) return;
+  try { await api("/api/robots/delete", {name}); await load(); }
+  catch (error) { message(error.message, "error"); }
+};
+$("robot").onchange = pick;
+$("layout").onchange = pick;
+
+// -- live drive ---------------------------------------------------------
+const down = new Set();
+let pressed = null, sent = "";
+function readInput() {
+  let speed = 0, turn = 0, strafe = 0, action = pressed;
+  const k = c => down.has(c);
+  speed += (k("ArrowUp") || k("KeyW")) - (k("ArrowDown") || k("KeyS"));
+  turn += (k("ArrowLeft") || k("KeyA")) - (k("ArrowRight") || k("KeyD"));
+  strafe += k("KeyE") - k("KeyQ");
+  const pad = [...(navigator.getGamepads?.() || [])].find(p => p);
+  if (pad) {
+    const dead = v => Math.abs(v) < 0.12 ? 0 : v;
+    speed += -dead(pad.axes[1] || 0);
+    turn += -dead(pad.axes[2] ?? pad.axes[0] ?? 0);
+    strafe += (pad.buttons[5]?.pressed ? 1 : 0)
+            - (pad.buttons[4]?.pressed ? 1 : 0);
+    if (pad.buttons[0]?.pressed) action = "grab";
+    if (pad.buttons[1]?.pressed) action = "drop";
+  }
+  const c = v => Math.max(-1, Math.min(1, v));
+  return {speed: c(speed), turn: c(turn), strafe: c(strafe), action};
+}
+document.addEventListener("keydown", e => {
+  if (!live || dialogOpen() || e.altKey || e.ctrlKey || e.metaKey ||
+      e.target.matches("input, select")) return;
+  if (e.code === "Space" && !e.repeat) pressed = "grab";
+  else if (e.code === "KeyX" && !e.repeat) pressed = "drop";
+  else down.add(e.code);
+  e.preventDefault();
+});
+document.addEventListener("keyup", e => down.delete(e.code));
+window.addEventListener("blur", () => down.clear());
+
+async function tick() {
+  if (!live) return;
+  try {
+    const input = readInput();
+    pressed = null;
+    const key = JSON.stringify(input);
+    if (key !== sent || input.action) {
+      sent = key; await api("/api/robots/live/input", input);
+    }
+    const frame = await api("/api/robots/live");
+    if (!live) return;
+    draw(frame);
+    const me = frame.robots[0];
+    const total = Object.entries(frame.zone_tokens).map(([z, c]) =>
+      `zone ${z}: ` + Object.entries(c).map(([k, n]) => `${n} ${k}`)
+        .join(", ")).join(" | ") || "no tokens in zones";
+    $("stats").textContent = `t ${frame.time.toFixed(1)} / ${frame.seconds}` +
+      ` s  pos ${me.x.toFixed(2)}, ${me.y.toFixed(2)} m  heading ` +
+      `${(me.heading * 180 / Math.PI).toFixed(0)}°  speed ` +
+      `${me.speed.toFixed(2)} m/s  carrying ${me.carrying.length}  ` +
+      `score ${frame.scores.join(" vs ")}  ${total}` +
+      (frame.done ? "  MATCH OVER" : "");
+  } catch (error) { $("stats").textContent = error.message; }
+  setTimeout(tick, 33);
+}
+$("drive").onclick = async () => {
+  try {
+    await api("/api/robots/live/start", {
+      robot: $("robot").value, layout: $("layout").value,
+      opponent: $("opponent").value, ruleset: $("ruleset").value});
+    live = true; $("stop").disabled = $("pause").disabled = false;
+    $("drive").disabled = true; tick();
+  } catch (error) { $("stats").textContent = error.message; }
+};
+$("pause").onclick = async () => {
+  const paused = $("pause").textContent === "Pause";
+  await api("/api/robots/live/input", {paused});
+  $("pause").textContent = paused ? "Resume" : "Pause";
+};
+$("stop").onclick = async () => {
+  live = null;
+  const r = await api("/api/robots/live/stop", {});
+  $("stop").disabled = $("pause").disabled = true;
+  $("drive").disabled = false; $("pause").textContent = "Pause";
+  $("stats").textContent = r.log ? `Stopped. Log: ${r.log}` : "Stopped.";
+  pick();
+};
+
+// -- fast ---------------------------------------------------------------
+$("run").onclick = async () => {
+  try {
+    await api("/api/robots/fast", {
+      robot: $("robot").value, layout: $("layout").value,
+      policy: $("policy").value, opponent: $("opponent").value === "none"
+        ? "idle" : $("opponent").value, ruleset: $("ruleset").value,
+      matches: Number($("matches").value),
+      seconds: Number($("seconds").value), log: $("logfast").checked});
+    $("run").disabled = true; poll();
+  } catch (error) { $("fast").textContent = error.message; }
+};
+async function poll() {
+  const s = await api("/api/robots/fast");
+  if (s.running) {
+    $("fast").textContent = `Running: ${s.done} of ${s.matches} matches...`;
+    return setTimeout(poll, 400);
+  }
+  $("run").disabled = false;
+  if (s.error) { $("fast").textContent = s.error; return; }
+  const r = s.result;
+  if (!r) return;
+  $("fast").innerHTML = "";
+  const t = document.createElement("table");
+  t.innerHTML = "<tr><th></th><th>Script</th><th>Wins</th><th>Mean score" +
+    "</th><th>Mean gain</th></tr>";
+  r.policies.forEach((p, i) => {
+    const row = t.insertRow();
+    [i ? "Opponent" : s.robot, p, r.wins[i], r.mean[i].toFixed(1),
+     r.gain[i].toFixed(1)].forEach(v => row.insertCell().textContent = v);
+  });
+  $("fast").append(t, Object.assign(document.createElement("p"), {
+    textContent: `${r.matches} matches (${r.ruleset}), draws ${r.draws}, ` +
+      `${r.wall.toFixed(1)} s, ${r.speedup.toFixed(0)}x real time.` +
+      (r.log ? ` Log: ${r.log}` : "")}));
+}
+
+load().catch(error => { $("stats").textContent = error.message; });
+</script>
+</body>
+</html>

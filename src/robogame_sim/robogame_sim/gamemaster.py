@@ -27,6 +27,9 @@ Serves http://localhost:8766 with these tabs, and the Setup tab:
   and how many points each token colour is worth to it, and the teams so
   far. The sign-up page is open to the network on port 8767 and the teams
   go out on /game/teams. teams.py, teams.html and signup.html.
+- Robot lab (#robots): drop in a robot's STL, set its drive, see its
+  footprint on the arena, drive it in the 2D sim and run fast matches.
+  robot_lab.py, robot_lab.html, robot_cad.py and match_sim.py.
 - Gazebo (#gazebo): the running Gazebo world drawn live in the app, with
   Play, Pause, Step and Reset, and Start and Stop for a sim with no
   Gazebo window. Says how to get Gazebo when it is not installed.
@@ -70,6 +73,7 @@ from robogame_sim import (app_log, app_window, arena_editor, perception,
                           teams as teams_tab, vision as vision_tab)
 from robogame_sim.chase_runs import ChaseRunner
 from robogame_sim.ble_bridge import BridgeRunner
+from robogame_sim.robot_lab import RobotLab
 from robogame_sim.sim_runner import SimRunner
 from robogame_sim.sim_view import GazeboView
 from robogame_sim.upkeep import UpkeepRunner
@@ -86,8 +90,9 @@ CHASE_PAGE = os.path.join(HERE, "chase.html")
 SETUP_PAGE = os.path.join(HERE, "setup.html")
 GAZEBO_PAGE = os.path.join(HERE, "gazebo.html")
 HOWTO_PAGE = os.path.join(HERE, "howto.html")
+ROBOTS_PAGE = os.path.join(HERE, "robot_lab.html")
 TABS = ("setup", "editor", "console", "vision", "chase", "logs", "upkeep",
-        "teams", "gazebo", "howto")
+        "teams", "gazebo", "howto", "robots")
 # Changes the editor makes as it is used, not worth a log line each.
 QUIET = ("/api/check",)
 PORT = 8766
@@ -103,7 +108,7 @@ the app again. The arena editor works without it.</p>"""
 
 def handler(console=None, sim=None, book=None, bridge=None, vision=None,
             upkeep=None, chase=None, tags=None, nodes=None, quit=None,
-            teams=None, gazebo=None):
+            teams=None, gazebo=None, robots=None):
     """A request handler for the app. console is the RobotConsole node, or
     None to serve the editor alone. sim is the SimRunner behind the
     editor's Launch buttons, or None for none. book is the LogBook the
@@ -124,6 +129,7 @@ def handler(console=None, sim=None, book=None, bridge=None, vision=None,
     nodes = nodes or perception.Perception(book=book)
     teams = teams or teams_tab.Teams(book=book)
     gazebo = gazebo or GazeboView(sim)
+    robots = robots or RobotLab(book)
     if console is not None:
         from robogame_sim import robot_console
         console_page = robot_console.PAGE
@@ -213,6 +219,8 @@ def handler(console=None, sim=None, book=None, bridge=None, vision=None,
                 return self.file(GAZEBO_PAGE, HTML)
             if path == "/howto":
                 return self.file(HOWTO_PAGE, HTML)
+            if path == "/robots":
+                return self.file(ROBOTS_PAGE, HTML)
             if path == "/vision/stream.mjpg":
                 return self.stream()
             if path == "/api/app":
@@ -231,6 +239,7 @@ def handler(console=None, sim=None, book=None, bridge=None, vision=None,
                 ("console", lambda: nodes.get(path)),
                 ("chase", lambda: chase and chase.get(path)),
                 ("teams", lambda: teams.get(path)),
+                ("sim", lambda: robots.get(self.path)),
                 ("console", lambda: self.console_route("get", path)),
                 ("editor", lambda: arena_editor.get(path)))
             if self.status >= 400:
@@ -298,6 +307,7 @@ def handler(console=None, sim=None, book=None, bridge=None, vision=None,
                 ("console", lambda: nodes.post(path, self.read_body)),
                 ("chase", lambda: chase and chase.post(path, self.read_body)),
                 ("teams", lambda: teams.post(path, self.read_body)),
+                ("sim", lambda: robots.post(path, self.read_body)),
                 ("console", lambda: self.console_route(
                     "post", path, self.read_body)),
                 ("editor", lambda: arena_editor.post(path, self.read_body))),
