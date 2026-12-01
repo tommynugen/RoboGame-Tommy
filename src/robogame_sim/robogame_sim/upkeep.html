@@ -173,7 +173,7 @@ function paint(state) {
     status.className = "";
   } else if (state.exit === 0) {
     status.textContent = `${name}: done.`
-      + (state.job === "build" ? "" : " Build next.");
+      + (["build", "update"].includes(state.job) ? "" : " Build next.");
     status.className = "good";
   } else {
     status.textContent = `${name}: failed (code ${state.exit}).`;

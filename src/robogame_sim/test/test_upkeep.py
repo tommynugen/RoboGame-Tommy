@@ -109,3 +109,159 @@ def test_app_routes(runner):
     finally:
         server.shutdown()
         server.server_close()
+
+
+# The Update button: upkeep's update job and gamemaster.Updater.
+
+def tool(path, script):
+    path.write_text("#!/bin/sh\n" + script)
+    path.chmod(path.stat().st_mode | stat.S_IEXEC)
+    return str(path)
+
+
+@pytest.fixture
+def checkout(tmp_path):
+    """A stand-in checkout whose git pull moves HEAD from one to two."""
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts" / "export_onshape_arena.py").write_text("")
+    (tmp_path / ".git").mkdir()
+    (tmp_path / "head").write_text("one\n")
+    git = tool(tmp_path / "git", 'case "$1" in\n'
+               'rev-parse) cat head ;;\n'
+               'pull) echo pulled "$@"; [ ! -f next ] || cp next head ;;\n'
+               'esac\n')
+    colcon = tool(tmp_path / "colcon", 'echo built "$@"\n')
+    jobs = upkeep.UpkeepRunner(root=str(tmp_path), colcon=colcon, git=git)
+    jobs.log = str(tmp_path / "upkeep.log")
+    yield tmp_path, jobs
+    jobs.stop()
+
+
+def finished(updater):
+    for _ in range(100):
+        if updater.state not in ("running",):
+            return updater.status()
+        time.sleep(0.05)
+    raise AssertionError("the update did not end")
+
+
+def test_update_job_pulls_then_builds(checkout):
+    root, jobs = checkout
+    assert jobs.head() == "one"
+    status = jobs.start("update")
+    assert "pull --ff-only" in status["command"]
+    assert "build --symlink-install" in status["command"]
+    tail = wait(jobs)["tail"]
+    assert tail.index("pulled pull --ff-only") < tail.index("built build")
+
+
+def test_update_without_colcon_only_pulls(checkout):
+    root, jobs = checkout
+    jobs.colcon = str(root / "no-colcon")
+    assert "build" not in jobs.start("update")["command"]
+    wait(jobs)
+
+
+def test_update_needs_a_git_checkout(checkout):
+    root, jobs = checkout
+    (root / ".git").rmdir()
+    with pytest.raises(ValueError, match="installer"):
+        jobs.start("update")
+    restarts = []
+    updater = gamemaster.Updater(jobs, app_log.LogBook(), restarts.append)
+    code, body = updater.post("/api/update", lambda: {"tab": "lab"})
+    assert code == 400 and "installer" in body["error"]
+    assert updater.status()["state"] == "failed" and not restarts
+
+
+def test_updater_restarts_only_on_a_new_version(checkout):
+    root, jobs = checkout
+    restarts = []
+    updater = gamemaster.Updater(jobs, app_log.LogBook(), restarts.append)
+    assert updater.post("/api/other", lambda: {}) is None
+    # Nothing new: no restart.
+    assert updater.post("/api/update", lambda: {"tab": "lab"})[0] == 200
+    assert finished(updater)["state"] == "current" and not restarts
+    # A new commit: starts again on the tab asked, or the editor.
+    (root / "next").write_text("two\n")
+    updater.post("/api/update", lambda: {"tab": "lab"})
+    assert finished(updater)["state"] == "restarting"
+    assert restarts == ["lab"]
+    # No second update while it starts again.
+    assert updater.post("/api/update", lambda: {})[0] == 400
+    updater.state = "idle"
+    (root / "next").write_text("three\n")
+    updater.post("/api/update", lambda: {"tab": "nope"})
+    finished(updater)
+    assert restarts == ["lab", "editor"]
+
+
+def test_updater_says_when_it_failed(checkout):
+    root, jobs = checkout
+    jobs.git = tool(root / "git", 'case "$1" in\n'
+                    'rev-parse) cat head ;;\n'
+                    'pull) echo "not possible to fast-forward"; exit 1 ;;\n'
+                    'esac\n')
+    restarts = []
+    updater = gamemaster.Updater(jobs, app_log.LogBook(), restarts.append)
+    updater.post("/api/update", lambda: {})
+    status = finished(updater)
+    assert status["state"] == "failed" and "Upkeep" in status["detail"]
+    assert not restarts
+
+
+def test_restart_command():
+    restart = gamemaster.restart_command
+    # ros2 run: the same script, on the tab shown, keeping the window.
+    command = restart(["/x/robogame_gamemaster", "--tab", "editor",
+                       "--port", "8770"], "lab", window_pid=42)
+    assert command[1:] == ["/x/robogame_gamemaster", "--port", "8770",
+                           "--tab", "lab", "--window-pid", "42"]
+    # A browser tab reloads by itself: open none.
+    command = restart(["/x/robogame_gamemaster", "--browser",
+                       "--tab=teams", "--window-pid", "7"], "teams")
+    assert command[2:] == ["--tab", "teams", "--no-browser"]
+    # python3 -m robogame_sim.gamemaster
+    command = restart(["/src/robogame_sim/gamemaster.py"], "setup")
+    assert command[1:3] == ["-m", "robogame_sim.gamemaster"]
+
+
+def test_update_route_and_boot(checkout):
+    root, jobs = checkout
+    restarts = []
+    updater = gamemaster.Updater(jobs, app_log.LogBook(), restarts.append)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), gamemaster.handler(
+        book=app_log.LogBook(), upkeep=jobs, update=updater))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    try:
+        request = urllib.request.Request(
+            base + "/api/update", data=b'{"tab": "match"}', method="POST")
+        assert json.load(urllib.request.urlopen(request))["state"] == \
+            "running"
+        finished(updater)
+        with urllib.request.urlopen(base + "/api/update") as reply:
+            assert json.load(reply)["state"] == "current"
+        with urllib.request.urlopen(base + "/api/app") as reply:
+            assert json.load(reply)["boot"] == gamemaster.BOOT
+        with open(gamemaster.SHELL) as f:
+            assert 'id="update"' in f.read()
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_kept_window_is_waited_for_by_pid():
+    # After exec the window is still this process's child, known by pid.
+    import subprocess
+    import sys
+    child = subprocess.Popen([sys.executable, "-c", "import sys; sys.exit(3)"])
+    window = gamemaster.KeptWindow(child.pid)
+    assert window.poll() is None
+    assert window.wait() == 3 and window.poll() == 3
+    child = subprocess.Popen([sys.executable, "-c",
+                              "import time; time.sleep(30)"])
+    window = gamemaster.KeptWindow(child.pid)
+    window.terminate()
+    assert window.wait() != 0
+    window.terminate()  # gone already: no error

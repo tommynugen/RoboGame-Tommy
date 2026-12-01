@@ -84,12 +84,14 @@
   .chip.good::before { background: var(--good); }
   .chip.warn::before { background: var(--warn); }
   .chip.bad::before { background: var(--bad); }
-  #quit {
+  #quit, #update {
     align-self: center; margin-left: 6px; padding: 2px 10px;
     border: 1px solid var(--line); border-radius: 6px; background: none;
     color: var(--muted); font: inherit; font-size: 12px; cursor: pointer;
   }
   #quit:hover { color: #fff; background: var(--bad); border-color: var(--bad); }
+  #update:hover:enabled { color: #fff; background: var(--accent); border-color: var(--accent); }
+  #update:disabled { cursor: default; opacity: 0.7; }
   #stopped { margin: auto; max-width: 520px; padding: 24px; text-align: center; }
   #stopped code { background: var(--panel); padding: 2px 6px; border-radius: 4px; }
   #banner {
@@ -146,6 +148,7 @@
     <button class="chip" id="robots" data-go="console">Robots</button>
     <button class="chip" id="arena" data-go="console">Arena</button>
   </div>
+  <button id="update" title="Get the newest version, build it and start the app again">Update</button>
   <button id="quit" title="Stop the Gamemaster app and all it started">Quit</button>
 </nav>
 <div id="banner" role="alert" hidden>
@@ -289,7 +292,10 @@ function paintErrors() {
   badge.title = `${errorCount} new error${errorCount === 1 ? "" : "s"}`;
 }
 
+let boot = null;  // when the app started: a new one means it was updated
 function paint(app) {
+  if (boot === null) boot = app.boot;
+  else if (app.boot !== boot) { location.reload(); return; }
   const timer = app.timer;
   const showTimer = timer && timer.state !== "ready";
   document.getElementById("timer").hidden = !showTimer;
@@ -458,6 +464,53 @@ document.getElementById("quit").addEventListener("click", async () => {
     setTimeout(back, 2000);
   };
   setTimeout(back, 3000);
+});
+// Update gets the newest version and builds it (the Upkeep tab shows its
+// output), then the app starts again on this tab and the page reloads.
+const update = document.getElementById("update");
+function updateLabel(text, title, after) {
+  update.textContent = text;
+  if (title) update.title = title;
+  if (after) setTimeout(() => {
+    update.textContent = "Update"; update.disabled = false;
+    update.title = "Get the newest version, build it and start the app again";
+  }, after);
+}
+update.addEventListener("click", async () => {
+  if (!await askYes("Update the Gamemaster? It gets the newest version, " +
+      "builds it and starts the app again. A running sim, the BLE bridge " +
+      "and controller robots stop while it starts again.", "Update")) return;
+  update.disabled = true;
+  try {
+    const reply = await fetch("/api/update", { method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tab: current }) });
+    const body = await reply.json();
+    if (!reply.ok) throw new Error(body.error || reply.statusText);
+  } catch (error) {
+    updateLabel("Update failed", String(error.message || error), 8000);
+    return;
+  }
+  updateLabel("Updating…", "Getting the newest version and building it. " +
+              "The Upkeep tab shows how it goes.");
+  const watch = async () => {
+    let state = null;
+    try {
+      state = await (await fetch("/api/update", { cache: "no-store" })).json();
+    } catch (error) { /* starting again */ }
+    if (!state || state.state === "restarting") {
+      updateLabel("Restarting…");  // poll() reloads once the new app answers
+    } else if (state.state === "current") {
+      updateLabel("Up to date", "Already the newest version.", 5000);
+      return;
+    } else if (state.state === "failed") {
+      updateLabel("Update failed", state.detail, 8000);
+      go("upkeep");
+      return;
+    }
+    setTimeout(watch, 1000);
+  };
+  setTimeout(watch, 1000);
 });
 window.addEventListener("keydown", keys);
 window.addEventListener("hashchange", show);

@@ -487,6 +487,28 @@ too, and autonomous robots get a stop first. The page then says how to
 start it again and reloads by itself once the app is back. It is POST
 `/api/quit`.
 
+Update, left of Quit, gets the newest version after an OK: `git pull
+--ff-only` in the checkout, then `colcon build --symlink-install` when
+colcon is there (the Upkeep tab's update job, so the Upkeep tab shows its
+output). If that brought a new commit, the app stops as Quit does and
+starts again in the same process (`exec`, with the same options) on the
+tab that was showing. The window stays open and the page reloads once
+the new app answers (`/api/app` gives a new `boot` time). With nothing
+new the button says "Up to date" and nothing stops; if the pull or
+build fails it says "Update failed" and opens the Upkeep tab. A copy
+that is not a git checkout (the Windows install) is told to run the
+installer again. The pull stops if a file it changes has local edits.
+It is POST `/api/update` `{"tab": NAME}`, and GET `/api/update` says how
+it goes.
+
+Checked 2026-12-01: tests in `test_upkeep.py` (the job's pull and build,
+no colcon, not a checkout, failed pull, restart only on a new commit,
+the restart command, a kept window waited for by pid); and a real
+Gamemaster run from a clone one commit behind: Update pulled it and the
+app came back in the same process on the 2D sim tab about 5 s later, and
+a second Update said up to date. The kept window was not tried on a
+desktop.
+
 The Gamemaster opens in a window of its own, with no browser tabs or
 address bar (`app_window.py`): a pywebview window if pywebview is
 installed (`sudo apt install python3-webview`), or else Chromium,
