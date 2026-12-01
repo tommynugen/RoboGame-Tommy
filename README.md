@@ -129,6 +129,16 @@ each. (Checked 2026-11-19: all of these in the workflow, the app answering
 Lyrical 818 MB and Gazebo 1952 MB more; arch4edu's three pacman steps
 157, 225 and 1481 MiB. The Arch distrobox size is an estimate.)
 
+Checked 2026-12-01 on an Arch PC (Hyprland, NVIDIA, Podman 6.2,
+distrobox 1.8.2): `./install.sh --box` ran again over an existing
+`robogame` box and finished, the colcon build and pytest (364 passed, 2
+skipped) ran inside the box, and the Gamemaster opened in its own window
+from `scripts/desktop/gamemaster.sh`. If `distrobox enter robogame` sits
+at "Setting up host's nvidia integration..." when it starts a stopped
+box, start it first with `podman start robogame` and run it again: the
+box's start-up writes tens of thousands of log lines with NVIDIA, and
+the "setup done" line it waits for can get lost.
+
 ## Setup by hand
 
 This runs on ROS 2 Lyrical, not the Jazzy the repo targets, and so on
@@ -307,9 +317,18 @@ grabs, E drops) or the on-screen stick on a phone, against or beside the
 `greedy`, `random` and `idle` robots. Speeds: 1x, 4x, Fast. A finished
 match can download the same log as `--log`. No ROS or Gazebo needed.
 
+The same page is the Gamemaster's **2D sim** tab (`#match`), so it opens
+from the app with no other server. Its API is at `/api/match/NAME` (also
+`/api/NAME` on the `sim` server), so it does not meet the robot console's
+`/api/state`. The tab's match is made the first time the tab is opened.
+
 Checked 2026-11-30: `test_sim_server.py` (step API, human input, server,
 and the page's script run under node with a stub page); same seed gives the
 same score at 1x, 4x and Fast. Not yet tried in a real browser or on a phone.
+Checked 2026-12-01: the 2D sim tab in the Gamemaster in headless Chrome,
+a match running at 4x with the CPU robot moving and the score and zones
+drawn; two new tests (the `/api/match/` paths, and the tab's page and API
+through the Gamemaster); full pytest suite passes.
 
 ## The Robot lab: test a CAD robot in 2D
 

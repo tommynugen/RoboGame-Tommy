@@ -17,7 +17,9 @@ same API later.
 API (JSON): GET /api/arena, /api/state, /api/log (JSON lines, as
 match_sim --log), /api/layouts; POST /api/input {robot, forward, turn,
 action}, /api/speed {speed: pause | 1 | 4 | fast}, /api/step {n},
-/api/new {layout, policies, ruleset, seconds, seed, tokens}.
+/api/new {layout, policies, ruleset, seconds, seed, tokens}. Each is also
+at /api/match/NAME, which the page uses: the Gamemaster serves the same
+page and API as its 2D sim tab (#match).
 Units: metres, seconds, radians; heading 0 is +x, counter-clockwise.
 """
 
@@ -211,6 +213,63 @@ class Session:
         with self.lock:
             return "".join(json.dumps(row) + "\n" for row in self.rows)
 
+    # The API, for this server and the Gamemaster's 2D sim tab. Each
+    # returns (code, body, kind) or None for a path it does not know.
+
+    def get(self, path):
+        path = api_path(path)
+        if path == "/api/arena":
+            return 200, self.arena_info(), JSON
+        if path == "/api/state":
+            return 200, self.state(), JSON
+        if path == "/api/log":
+            return 200, self.log_text().encode(), "application/x-ndjson"
+        if path == "/api/layouts":
+            return 200, layouts(), JSON
+        return None
+
+    def post(self, path, read_body):
+        """read_body() gives the request's JSON."""
+        path = api_path(path)
+        if path not in ("/api/input", "/api/speed", "/api/step", "/api/new"):
+            return None
+        try:
+            body = read_body()
+            if not isinstance(body, dict):
+                raise ValueError("send a JSON object")
+            if path == "/api/input":
+                self.set_input(body.get("robot", 0), body.get("forward", 0),
+                               body.get("turn", 0), body.get("action"))
+            elif path == "/api/speed":
+                self.set_speed(body.get("speed"))
+            elif path == "/api/step":
+                n = max(0, min(int(body.get("n", 1)), 100000))
+                return 200, {"ran": self.advance(n)}, JSON
+            else:
+                keep = {"layout": self.layout, "policies": self.names,
+                        "ruleset": self.match.ruleset,
+                        "seconds": self.match.seconds,
+                        "seed": self.match.seed + 1,
+                        "per_colour": self.per_colour}
+                if "tokens" in body:
+                    body["per_colour"] = body.pop("tokens")
+                keep.update({k: v for k, v in body.items() if k in keep})
+                self.new(**keep)
+        except (ValueError, TypeError, OSError, KeyError) as error:
+            return 400, {"error": str(error)}, JSON
+        return 200, {"ok": True}, JSON
+
+
+JSON = "application/json"
+# The page calls /api/match/NAME, so in the Gamemaster its calls do not
+# meet the other tabs' /api/state and so on; here both work.
+PREFIX = "/api/match/"
+
+
+def api_path(path):
+    path = path.split("?")[0]
+    return "/api/" + path[len(PREFIX):] if path.startswith(PREFIX) else path
+
 
 def layouts():
     return [name for name in arena_layout.list_layouts()]
@@ -222,7 +281,9 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-    def send(self, body, kind="application/json", code=200):
+    def send(self, body, kind=JSON, code=200):
+        if isinstance(body, (dict, list)):
+            body = json.dumps(body)
         data = body if isinstance(body, bytes) else body.encode()
         self.send_response(code)
         self.send_header("Content-Type", kind)
@@ -231,53 +292,25 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def read_body(self):
+        size = int(self.headers.get("Content-Length") or 0)
+        return json.loads(self.rfile.read(min(size, 65536)) or b"{}")
+
+    def reply(self, result):
+        if result is None:
+            return self.send({"error": "not found"}, code=404)
+        code, body, kind = result
+        self.send(body, kind, code)
+
     def do_GET(self):
         path = self.path.split("?")[0]
-        s = self.session
         if path in ("/", "/sim", "/sim.html"):
             with open(PAGE, "rb") as file:
                 return self.send(file.read(), "text/html; charset=utf-8")
-        if path == "/api/arena":
-            return self.send(json.dumps(s.arena_info()))
-        if path == "/api/state":
-            return self.send(json.dumps(s.state()))
-        if path == "/api/log":
-            return self.send(s.log_text(), "application/x-ndjson")
-        if path == "/api/layouts":
-            return self.send(json.dumps(layouts()))
-        self.send(json.dumps({"error": "not found"}), code=404)
+        self.reply(self.session.get(path))
 
     def do_POST(self):
-        s = self.session
-        path = self.path.split("?")[0]
-        try:
-            size = int(self.headers.get("Content-Length") or 0)
-            body = json.loads(self.rfile.read(min(size, 65536)) or b"{}")
-            if not isinstance(body, dict):
-                raise ValueError("send a JSON object")
-            if path == "/api/input":
-                s.set_input(body.get("robot", 0), body.get("forward", 0),
-                            body.get("turn", 0), body.get("action"))
-            elif path == "/api/speed":
-                s.set_speed(body.get("speed"))
-            elif path == "/api/step":
-                n = max(0, min(int(body.get("n", 1)), 100000))
-                body = {"ran": s.advance(n)}
-            elif path == "/api/new":
-                keep = {"layout": s.layout, "policies": s.names,
-                        "ruleset": s.match.ruleset,
-                        "seconds": s.match.seconds, "seed": s.match.seed + 1,
-                        "per_colour": s.per_colour}
-                if "tokens" in body:
-                    body["per_colour"] = body.pop("tokens")
-                keep.update({k: v for k, v in body.items() if k in keep})
-                s.new(**keep)
-            else:
-                return self.send(json.dumps({"error": "not found"}),
-                                 code=404)
-        except (ValueError, TypeError, OSError, KeyError) as error:
-            return self.send(json.dumps({"error": str(error)}), code=400)
-        self.send(json.dumps(body if path == "/api/step" else {"ok": True}))
+        self.reply(self.session.post(self.path, self.read_body))
 
 
 def ticker(session, stop):
@@ -287,6 +320,36 @@ def ticker(session, stop):
         now = time.time()
         session.tick(now - last)
         last = now
+
+
+class MatchTab:
+    """The Gamemaster's 2D sim tab (#match): one Session, made and set
+    running the first time the tab asks, so an app that never opens the
+    tab spends nothing on it."""
+
+    def __init__(self):
+        self.session = None
+        self.lock = threading.Lock()
+        self.stop = threading.Event()
+
+    def _session(self):
+        with self.lock:
+            if self.session is None:
+                self.session = Session()
+                threading.Thread(target=ticker, args=(self.session,
+                                                      self.stop),
+                                 daemon=True).start()
+            return self.session
+
+    def get(self, path):
+        if not path.split("?")[0].startswith(PREFIX):
+            return None
+        return self._session().get(path)
+
+    def post(self, path, read_body):
+        if not path.split("?")[0].startswith(PREFIX):
+            return None
+        return self._session().post(path, read_body)
 
 
 def make_server(session, port=8768, host="127.0.0.1"):
