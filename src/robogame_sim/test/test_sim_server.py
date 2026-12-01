@@ -263,6 +263,44 @@ def test_server_log_download(server):
     assert code == 200 and rows[-1]["t"] == 10
 
 
+def test_page_api_is_under_match(server):
+    # The page calls /api/match/NAME, so it works the same in the
+    # Gamemaster, where /api/state is the robot console's.
+    session, base = server
+    assert call(base, "/api/match/input", {"robot": 0, "forward": 1})[0] == 200
+    assert json.loads(call(base, "/api/match/step", {"n": 4})[1]) == {"ran": 4}
+    assert json.loads(call(base, "/api/match/state")[1])["time"] > 0
+    assert call(base, "/api/match/nope")[0] == 404
+    with open(sim_server.PAGE) as f:
+        page = f.read()
+    assert 'replace("/api/", "/api/match/")' in page
+    assert 'href="/api/match/log"' in page
+
+
+def test_gamemaster_has_a_2d_sim_tab():
+    from http.server import ThreadingHTTPServer
+    from robogame_sim import app_log, gamemaster, shared_gamemaster
+    assert "match" in gamemaster.TABS
+    assert shared_gamemaster.PAGES["match"][0] == "sim.html"
+    with open(gamemaster.SHELL) as f:
+        assert 'data-tab="match"' in f.read()
+    app = ThreadingHTTPServer(("127.0.0.1", 0), gamemaster.handler(
+        book=app_log.LogBook()))
+    threading.Thread(target=app.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{app.server_address[1]}"
+    try:
+        code, page = call(base, "/match")
+        assert code == 200 and b"2D match sim" in page
+        assert call(base, "/api/match/speed", {"speed": "pause"})[0] == 200
+        assert json.loads(call(base, "/api/match/arena")[1])["side"] > 0
+        state = json.loads(call(base, "/api/match/state")[1])
+        assert state["policies"] == ["human", "greedy"]
+        assert call(base, "/api/match/speed", {"speed": "warp"})[0] == 400
+    finally:
+        app.shutdown()
+        app.server_close()
+
+
 def test_play_flag_starts_the_server(monkeypatch):
     seen = {}
     monkeypatch.setattr(sim_server, "serve", lambda *a: seen.update(a=a))

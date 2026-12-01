@@ -134,6 +134,7 @@
   <a href="#gazebo" data-tab="gazebo" title="Gazebo (Alt+9)">Gazebo</a>
   <a href="#howto" data-tab="howto" title="How to play (Alt+0)">How to play</a>
   <a href="#lab" data-tab="lab" title="Robot lab">Robot lab</a>
+  <a href="#match" data-tab="match" title="2D match sim">2D sim</a>
   <div id="status" aria-live="polite">
     <button class="chip" id="timer" data-go="teams" hidden>Match</button>
     <button class="chip" id="ros" data-go="console">ROS</button>
@@ -205,7 +206,7 @@ function remember(key, value) {
 let current = null;
 
 // #setup, #editor, #editor/NAME (opens that layout), #console, #vision,
-// #chase, #logs, #upkeep, #teams, #gazebo, #howto or #lab. With none, the tab shown last, or Setup.
+// #chase, #logs, #upkeep, #teams, #gazebo, #howto, #lab or #match. With none, the tab shown last, or Setup.
 function show() {
   const [asked, layout] = decodeURIComponent(location.hash.slice(1))
     .split("/");

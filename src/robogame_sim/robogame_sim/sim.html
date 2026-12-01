@@ -127,7 +127,7 @@
       <span></span><button id="apply" class="primary">Start new match</button>
     </div>
     <h2>Log</h2>
-    <a id="log" href="/api/log" download="match.jsonl">Download the match log</a>
+    <a id="log" href="/api/match/log" download="match.jsonl">Download the match log</a>
     <p id="keys">Drive: W A S D or arrows. Space grabs a puck in front, E drops what you carry.
       Enter starts or pauses.</p>
   </aside>
@@ -158,8 +158,9 @@ function axes(keys, pad) {
   return {forward: fwd || -pad.y, turn: turn || -pad.x};
 }
 
+// The API is at /api/match/NAME, here and in the Gamemaster's 2D sim tab.
 async function api(path, body) {
-  const r = await fetch(path, body === undefined ? {} : {
+  const r = await fetch(path.replace("/api/", "/api/match/"), body === undefined ? {} : {
     method: "POST", headers: {"Content-Type": "application/json"},
     body: JSON.stringify(body)});
   const data = await r.json();
