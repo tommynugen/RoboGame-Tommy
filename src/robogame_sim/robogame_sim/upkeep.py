@@ -1,6 +1,6 @@
 """Runs the repo's upkeep jobs for the Gamemaster's Upkeep tab.
 
-Three jobs, one at a time, each its own process group with its output in
+Four jobs, one at a time, each its own process group with its output in
 robogame_upkeep.log in the temp folder (the Logs tab's Upkeep source):
 
 - onshape: scripts/export_onshape_arena.py, the arena CAD model from
@@ -10,6 +10,9 @@ robogame_upkeep.log in the temp folder (the Logs tab's Upkeep source):
   path).
 - build: colcon build --symlink-install in the workspace, which both
   of the others need after them.
+- update: git pull --ff-only, then the build (when there is colcon), for
+  the shell's Update button, which starts the app again after it
+  (gamemaster.Updater). Only a git checkout can update itself this way.
 
 The jobs run from the checkout this file is in, found by walking up from
 it (the build's symlinks lead back there). An installed copy without one
@@ -28,6 +31,7 @@ Routes, served by gamemaster.py:
 """
 
 import os
+import shlex
 import shutil
 import signal
 import subprocess
@@ -46,6 +50,7 @@ JOBS = {
     "onshape": "Export the arena CAD from Onshape",
     "perception": "Copy arena_perception from ROBOGAME-2.0",
     "build": "Build the workspace (colcon)",
+    "update": "Update to the newest version",
 }
 
 
@@ -71,9 +76,10 @@ def written(path):
 
 
 class UpkeepRunner:
-    def __init__(self, root=None, python="python3", colcon="colcon"):
+    def __init__(self, root=None, python="python3", colcon="colcon",
+                 git="git"):
         self.root = find_root() if root is None else root
-        self.python, self.colcon = python, colcon
+        self.python, self.colcon, self.git = python, colcon, git
         self.process = None
         self.job = None
         self.command = None
@@ -129,7 +135,29 @@ class UpkeepRunner:
                 raise ValueError(f"no {self.colcon} on the PATH: source ROS"
                                  " and start the app again")
             return [self.colcon, "build", "--symlink-install"]
+        if job == "update":
+            if not os.path.exists(os.path.join(self.root, ".git")):
+                raise ValueError("this copy is not a git checkout, so it "
+                                 "cannot update itself: run the installer "
+                                 "again")
+            if shutil.which(self.git) is None:
+                raise ValueError(f"no {self.git} on the PATH")
+            steps = [f"{shlex.quote(self.git)} pull --ff-only"]
+            if shutil.which(self.colcon) is not None:
+                steps.append(f"{shlex.quote(self.colcon)} build "
+                             "--symlink-install")
+            return ["sh", "-c", " && ".join(steps)]
         raise ValueError(f"no upkeep job {job!r}")
+
+    def head(self):
+        """The commit the checkout is on, or None."""
+        try:
+            return subprocess.run(
+                [self.git, "rev-parse", "HEAD"], cwd=self.root,
+                capture_output=True, text=True, timeout=10,
+                check=True).stdout.strip() or None
+        except (OSError, subprocess.SubprocessError, TypeError):
+            return None
 
     def start(self, job, path=None):
         if self.root is None:

@@ -41,6 +41,10 @@ Serves http://localhost:8766 with these tabs, and the Setup tab:
   arena_perception copy and the colcon build, with their output.
   upkeep.py and upkeep.html.
 
+Update, by Quit, gets the newest version (git pull and the colcon build,
+as the Upkeep tab's update job) and starts the app again on the tab
+shown, in the same window. With nothing new it says so and goes on.
+
 Right of the tabs a status bar shows, every 2 s from GET /api/app,
 whether ROS is on, the sim's state, the BLE bridge's, how many robots
 the console sees and the arena in use; each opens the tab that deals with it. The Logs tab
@@ -65,9 +69,11 @@ still works and the console tab says ROS is not sourced.
 import argparse
 import json
 import os
+import signal
 import subprocess
 import sys
 import threading
+import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote
@@ -100,6 +106,8 @@ TABS = ("setup", "editor", "console", "vision", "chase", "logs", "upkeep",
 # Changes the editor makes as it is used, not worth a log line each.
 QUIET = ("/api/check",)
 PORT = 8766
+# When this app started: the page reloads when it changes, after an update.
+BOOT = time.time()
 
 HTML = "text/html; charset=utf-8"
 NO_ROS = b"""<!doctype html><meta charset="utf-8">
@@ -112,7 +120,8 @@ the app again. The arena editor works without it.</p>"""
 
 def handler(console=None, sim=None, book=None, bridge=None, vision=None,
             upkeep=None, chase=None, tags=None, nodes=None, quit=None,
-            teams=None, gazebo=None, robots=None, match=None):
+            teams=None, gazebo=None, robots=None, match=None,
+            update=None):
     """A request handler for the app. console is the RobotConsole node, or
     None to serve the editor alone. sim is the SimRunner behind the
     editor's Launch buttons, or None for none. book is the LogBook the
@@ -125,7 +134,8 @@ def handler(console=None, sim=None, book=None, bridge=None, vision=None,
     (perception.Perception). quit, called with no arguments, stops the
     app, for the Quit button: POST /api/quit. teams is the Teams tab's
     teams_tab.Teams. gazebo is the Gazebo tab's GazeboView, made on sim
-    when None. match is the 2D sim tab's sim_server.MatchTab."""
+    when None. match is the 2D sim tab's sim_server.MatchTab. update
+    is the Update button's Updater, or None."""
     book = book or app_log.LogBook()
     vision = vision or vision_tab.Vision(book)
     tags = tags or perception.TagRobots(
@@ -235,6 +245,8 @@ def handler(console=None, sim=None, book=None, bridge=None, vision=None,
                                               upkeep, chase, vision, teams))
             if path == "/api/setup":
                 return self.reply(200, self.setup_state())
+            if path == "/api/update" and update is not None:
+                return self.reply(200, update.status())
             source = self.answer(
                 ("app", lambda: book.get(self.path)),
                 ("sim", lambda: sim and sim.get(path)),
@@ -317,6 +329,8 @@ def handler(console=None, sim=None, book=None, bridge=None, vision=None,
                 ("teams", lambda: teams.post(path, self.read_body)),
                 ("sim", lambda: robots.post(path, self.read_body)),
                 ("sim", lambda: match.post(path, self.read_body)),
+                ("upkeep", lambda: update and update.post(
+                    path, self.read_body)),
                 ("console", lambda: self.console_route(
                     "post", path, self.read_body)),
                 ("editor", lambda: arena_editor.post(path, self.read_body))),
@@ -324,7 +338,8 @@ def handler(console=None, sim=None, book=None, bridge=None, vision=None,
             if path == "/api/sim" and self.status == 200 and sim:
                 # A new run: its log file starts again.
                 book.follow("sim", sim.log, 0)
-            if path == "/api/upkeep" and self.status == 200 and upkeep:
+            if (path in ("/api/upkeep", "/api/update")
+                    and self.status == 200 and upkeep):
                 book.follow("upkeep", upkeep.log, 0)
             if (chase and self.status == 200
                     and path in ("/api/chase/2d", "/api/chase/gazebo")):
@@ -339,7 +354,8 @@ def status(console, sim, book, bridge=None, upkeep=None, chase=None,
     """What the shell's status bar shows: whether ROS is on, the sim's
     state, the robots and arena the console sees, the upkeep job's, the
     arena camera's, the match timer's and the newest error line."""
-    reply = {"console": console is not None, "sim": None, "robots": None,
+    reply = {"boot": BOOT,
+             "console": console is not None, "sim": None, "robots": None,
              "arena": None, "bridge": None, "upkeep": None, "camera": None,
              "timer": teams.timer_state() if teams is not None else None,
              "logs": book.summary()}
@@ -394,21 +410,125 @@ def start_console(args, book):
     return node
 
 
+class Updater:
+    """The Update button: runs upkeep's update job, then, if the checkout
+    moved to a new commit, calls restart(tab) to start the app again on
+    that tab. state is idle, running, restarting, current (nothing new),
+    or failed with detail saying why."""
+
+    def __init__(self, upkeep, book, restart):
+        self.upkeep, self.book, self.restart = upkeep, book, restart
+        self.state, self.detail = "idle", ""
+
+    def status(self):
+        return {"state": self.state, "detail": self.detail}
+
+    def post(self, path, read_body):
+        if path != "/api/update":
+            return None
+        body = read_body()
+        tab = body.get("tab") if isinstance(body, dict) else None
+        tab = tab if tab in TABS else "editor"
+        if self.state in ("running", "restarting"):
+            return 400, {"error": "an update is already running"}
+        before = self.upkeep.head() if self.upkeep.root else None
+        try:
+            self.upkeep.start("update")
+        except ValueError as error:
+            self.state, self.detail = "failed", str(error)
+            return 400, {"error": str(error)}
+        self.state, self.detail = "running", ""
+        say(self.book, "Updating: git pull and build.")
+        threading.Thread(target=self.finish, args=(before, tab),
+                         daemon=True).start()
+        return 200, self.status()
+
+    def finish(self, before, tab):
+        code = self.upkeep.process.wait()
+        if self.upkeep.stopped:
+            self.state, self.detail = "failed", "the update was stopped"
+        elif code != 0:
+            self.state = "failed"
+            self.detail = f"the update failed (code {code}): see Upkeep"
+            say(self.book, f"Update failed (code {code}): see the Upkeep "
+                "tab.", "error")
+        elif before is not None and self.upkeep.head() == before:
+            self.state, self.detail = "current", "already the newest version"
+            say(self.book, "Update: already the newest version.")
+        else:
+            self.state, self.detail = "restarting", ""
+            say(self.book, "Updated: starting the app again.")
+            self.restart(tab)
+
+
+def restart_command(argv, tab, window_pid=None):
+    """The command that starts this app again on tab, from the arguments
+    it was started with (sys.argv). window_pid is the open window's
+    process, which the new app takes over rather than open another."""
+    args, skip = [], False
+    for arg in argv[1:]:
+        if skip:
+            skip = False
+        elif arg in ("--tab", "--window-pid"):
+            skip = True
+        elif arg.startswith(("--tab=", "--window-pid=")) or arg in (
+                "--browser", "--no-browser"):
+            pass
+        else:
+            args.append(arg)
+    args += ["--tab", tab]
+    # A browser tab reloads by itself, so open none; a window is kept.
+    args += (["--window-pid", str(window_pid)] if window_pid
+             else ["--no-browser"])
+    if os.path.basename(argv[0]) == "gamemaster.py":  # python3 -m
+        return [sys.executable, "-m", "robogame_sim.gamemaster", *args]
+    return [sys.executable, argv[0], *args]
+
+
+class KeptWindow:
+    """The window the app had before it started again: still this
+    process's child, as exec keeps the process, so it is waited for as
+    one. Has what main uses of a Popen."""
+
+    def __init__(self, pid):
+        self.pid, self.returncode = pid, None
+
+    def wait(self):
+        try:
+            _, status = os.waitpid(self.pid, 0)
+            self.returncode = os.waitstatus_to_exitcode(status)
+        except ChildProcessError:
+            self.returncode = 0
+        return self.returncode
+
+    def poll(self):
+        return self.returncode
+
+    def terminate(self):
+        try:
+            os.kill(self.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+
+
 def window_command(url):
     return [sys.executable, app_window.__file__, url]
 
 
-def open_window(url, book, quitting):
+def open_window(url, book, quitting, kept=None):
     """Open the app's own window on url and set quitting (an Event) when
     the user closes it. If there is no way to show a window, open a
-    browser tab instead. Returns the window's process, or
-    None."""
-    if not app_window.available():
+    browser tab instead. kept is the pid of a window to take over, after
+    an update. Returns the window's process, or None."""
+    if kept:
+        window = KeptWindow(kept)
+    elif not app_window.available():
         say(book, "No pywebview or Chromium for the app's own window "
             "(sudo apt install python3-webview): opening the browser.")
         webbrowser.open(url)
         return None
-    window = subprocess.Popen(window_command(url))
+    else:
+        window = subprocess.Popen(window_command(url))
 
     def watch():
         if window.wait() == 2:  # it found no way to show one after all
@@ -431,6 +551,8 @@ def main(args=None):
                         help="the tab it opens on")
     parser.add_argument("--signup-port", type=int, default=teams_tab.PORT,
                         help="port of the phones' team sign-up page")
+    # After an update: the window to keep, not a new one.
+    parser.add_argument("--window-pid", type=int, help=argparse.SUPPRESS)
     # ros2 run passes --ros-args on, which rclpy takes.
     options, _ = parser.parse_known_args(args)
     url = f"http://localhost:{options.port}/#{options.tab}"
@@ -475,9 +597,16 @@ def main(args=None):
     teams.serve()
     # The page's Quit button sets this; the finally below then stops it all.
     quitting = threading.Event()
+    # The Update button sets the tab to start again on, then quits.
+    restart = {}
+
+    def restart_on(tab):
+        restart["tab"] = tab
+        quitting.set()
+    update = Updater(upkeep, book, restart_on)
     server.RequestHandlerClass = handler(console, sim, book, bridge, vision,
                                          upkeep, chase, tags, nodes,
-                                         quitting.set, teams)
+                                         quitting.set, teams, update=update)
     server.daemon_threads = True
     threading.Thread(target=server.serve_forever, daemon=True).start()
     say(book, f"RoboGame Gamemaster on {url}, saving layouts to "
@@ -486,6 +615,8 @@ def main(args=None):
     window = None
     if options.browser:
         threading.Timer(0.5, webbrowser.open, [url]).start()
+    elif options.window_pid:
+        window = open_window(url, book, quitting, kept=options.window_pid)
     elif not options.no_browser:
         window = open_window(url, book, quitting)
 
@@ -503,7 +634,9 @@ def main(args=None):
     except KeyboardInterrupt:
         pass
     finally:
-        if window is not None and window.poll() is None:
+        keep = "tab" in restart and window is not None \
+            and window.poll() is None
+        if window is not None and window.poll() is None and not keep:
             window.terminate()  # Quit from the page or Ctrl-C
         server.shutdown()
         server.server_close()
@@ -521,6 +654,11 @@ def main(args=None):
                 console.stop_all()
             console.destroy_node()
             rclpy.try_shutdown()
+    if "tab" in restart:
+        command = restart_command(sys.argv, restart["tab"],
+                                  window.pid if keep else None)
+        print("Starting again: " + " ".join(command), flush=True)
+        os.execv(command[0], command)
 
 
 if __name__ == "__main__":
