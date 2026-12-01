@@ -45,6 +45,8 @@ PAGES = {
                "runs on the arena computer."),
     "howto": ("howto.html", "How to play syncs the live ruleset and match "
               "length from the Gamemaster app on the arena computer."),
+    "lab": ("robot_lab.html", "The Robot lab reads robot CAD files and "
+            "runs the 2D match sim on the arena computer."),
 }
 
 # Put first in an off tab's page: its calls to the app get an answer that

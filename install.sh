@@ -336,6 +336,9 @@ else
     "$venv/bin/pip" install -q --upgrade pip
     "$venv/bin/pip" install -q numpy opencv-python pywebview || \
         "$venv/bin/pip" install -q numpy opencv-python
+    # Optional: reads STEP files in the Robot lab (OBJ and 3MF need nothing).
+    "$venv/bin/pip" install -q cadquery || \
+        echo "cadquery not installed: the Robot lab will read STL, OBJ and 3MF only"
 fi
 
 # -- app menu ----------------------------------------------------------------

@@ -53,6 +53,82 @@ run many matches fast. Gazebo has no tokens, no zones and no match scoring.
 Limits: no puck pushing or robot arms in detail, platforms are walls, zone
 shape is a guess.
 
+## Built: slice 5a, the Robot lab (CAD robot in the 2D sim)
+
+The Gamemaster's Robot lab tab (`#lab`, `robot_lab.html`, `robot_lab.py`)
+and `robot_cad.py`. Drop in an STL, set a few numbers, see the footprint on
+the arena, drive it, and run many matches fast.
+
+- Config (`robot_cad.RobotSpec`): name, drivetrain (`differential` or
+  `mecanum`), wheel diameter, track width, mass, wheel speed (rpm), length
+  and width, axle offset, file units, up axis, which way it faces. Saved as
+  `robots/NAME.json` (and the dropped file as `NAME.cad`) beside the layouts
+  (`ROBOGAME_ROBOTS` overrides the folder).
+- Footprint: every vertex of the STL dropped flat, convex hull, at most 24
+  corners, in metres, origin on the drive axle, facing +x. Units are guessed
+  as the arena editor does (over 30 mm, 1 to 30 inch, else m) or picked. A
+  typed length or width that disagrees with the file by over 25% gives a
+  note. With no file the footprint is a length x width box. A hull fills in
+  notches (a scoop counts as solid): safe for walls, pessimistic for
+  tight gaps.
+- In `match_sim.py`: `Body` (outline plus drive) per robot, passed to the
+  existing `Match`/`run_match` as `bodies=`; a person drives it through the
+  `Human` policy (`set(forward, turn, action, strafe)`, scaled to the
+  robot's own top speeds). Round robots give identical results, tested.
+  Walls and the arena edge use the outline
+  against 2 inch cells (separating axis test); robot against robot likewise;
+  a robot does not turn into a wall; pucks the outline touches are shoved
+  clear (not into walls); grabbing reaches from the outline's nose. Drive:
+  top speed = wheel rim speed at full rpm; acceleration = drive force /
+  mass (capped 3 m/s^2); differential turning shares the wheels' speed with
+  going (narrow track turns faster); mecanum also slides sideways (policies
+  may return a 4th value, the strafe speed).
+- Live: Drive starts a match on the chosen arena with the robot as robot 1
+  and an optional CPU opponent. The server steps the sim to wall-clock time
+  (20 steps a second) each time the page asks; keyboard (arrows/WASD, Q/E
+  slide, Space grab, X drop) or gamepad (sticks, bumpers, A, B). Stop writes
+  the log (`logs/live-*.jsonl`, same rows as `match_sim --log`).
+- Fast: pick a script (`idle`, `random`, `greedy`, or your own in
+  `match_sim.POLICIES`) and run N matches in the background; the tab shows
+  wins, mean score and gain, speed vs real time, and can save the first
+  match's log. Also `match_sim ... --robot wedge,-` on the command line.
+  A CAD robot is about 3x slower than a round one (about 1,000x real time).
+- File formats are modular: `robot_cad.READERS` maps an extension to a
+  function from bytes to triangles: `.stl`, `.obj`, `.3mf` (own units, given
+  in mm) and `.step`/`.stp` (needs cadquery; otherwise a clear message).
+
+Try it: build and start the Gamemaster, open the Robot lab tab, drop
+`src/robogame_sim/samples/sample_robot.stl` (a 200 x 170 x 80 mm wedge, in
+mm), Save robot, Drive. Or headless:
+`python3 -m robogame_sim.match_sim default --policy greedy,random --robot wedge,-`.
+
+Limits: 2D only, no heights or ramps; a flat hull; pucks are pushed but have
+no mass or friction; no arms or grabbers beyond the nose reach; the sim has
+no motor model beyond speed and force; policies still steer with the
+round robot's top speed and turn rate (a policy that ignores the body can
+under-use a fast robot); the live view is polled over HTTP (about 30 fps on
+the local machine), not a stream; the shared web build shows the tab off.
+
+### Next slices for CAD robots
+- 5b More formats, STL/OBJ/3MF/STEP DONE; IGES left (small each, one reader each in `robot_cad.READERS`):
+  STEP/STP is what both Onshape and Inventor export best, so it comes first:
+  `cadquery` (OpenCascade; heavy, optional install) or `gmsh`, tessellate to
+  triangles. OBJ and 3MF: `trimesh` (pure Python, also reads STL and PLY;
+  3MF carries units, so no guess). Keep them optional imports so the
+  Gamemaster still starts without them. The same readers serve the arena
+  editor's "CAD formats beyond STL" item.
+- 5c URDF/SDF export for ROS 2 and Gazebo (medium): write `NAME.sdf` and a
+  URDF from the saved spec: the mesh as the visual, the hull extruded as the
+  collision, two wheel joints at the axle (differential) or four mecanum
+  rollers, mass and inertia from the box or the mesh volume. `robot_sdf.py`
+  already makes the Gazebo robot: take its wheel and sensor parts, swap the
+  body.
+- 5d 3D accurate sim (large): slice 4 with the CAD robot in it; compare to
+  the 2D numbers on the same script and tune the 2D drive constants.
+- 5e Robot parts: mark grabber/scoop areas on the model so the reach and
+  puck pickup come from the CAD and not the nose; per-robot policies that
+  read the body's size and speeds.
+
 ## Follow-up slices
 
 ### 2. Watch and play the 2D sim in the browser (DONE)
@@ -96,14 +172,8 @@ and lists runs in the Chase tab). Compare 2D and 3D results on the same
 policy to calibrate the 2D numbers. Alternative if Gazebo is too slow: a
 three.js/Rapier browser sim fed by the same layout triangles.
 
-### 5. CAD robot import (large)
-Robot sim like the arena editor: drop a robot STL into a part library
-(copy `arena_layout.add_part` units/up handling), set wheels, mass and
-reach in a small JSON next to it, emit an SDF with `robot_sdf.py` for 3D
-and a footprint (outline plus drive model) for 2D. Other CAD formats
-(STEP, OBJ, 3MF from Onshape and Inventor) convert to STL first, one
-converter shared with the arena editor item. Onshape export script
-(`scripts/export_onshape_arena.py`) is the starting point for the API side.
+### 5. CAD robot import (5a BUILT, above; 5b-5e are the rest)
+See "Next slices for CAD robots" above.
 
 ### 6. Remote multiplayer (large)
 Host runs the sim and the Gamemaster; players join by link. Reuse the Teams
@@ -115,8 +185,8 @@ joining, and the Gazebo tab's three.js stream (`sim_view.py`) or slice 2's
 authority (simplest), then lag handling.
 
 ## Recommended order
-1 (done) -> 2 (people can see and play it) -> 3 (shared log format) -> 4
-(accuracy, calibrated against 2D) -> 5 -> 6. Slice 2 gives playtesters
+1 (done) -> 2 (done) -> 3 (shared log format) -> 4
+(accuracy, calibrated against 2D) -> 5b/5c -> 6. Slice 2 gives playtesters
 something on Dec 2; 6 needs 2 first.
 
 ## Done when
@@ -127,5 +197,6 @@ something on Dec 2; 6 needs 2 first.
 - [x] Full pytest suite passes (260 passed, 7 skipped), Gamemaster untouched.
 - [x] Slice 2: a browser page plays a 2D match with keyboard and touch control (drawn every frame, `test_sim_server.py`; not yet timed in a real browser).
 - [ ] Slice 4: 100 headless Gazebo matches in one command, same log format.
-- [ ] Slice 5: a dropped STL robot drives in 2D and in Gazebo.
+- [x] Slice 5a: a dropped STL robot drives in 2D (Robot lab tab) and runs fast matches.
+- [ ] Slice 5c: a dropped STL robot drives in Gazebo.
 - [ ] Slice 6: two people on different networks play one match.

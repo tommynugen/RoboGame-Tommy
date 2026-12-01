@@ -107,6 +107,23 @@ class Arena:
                         return True
         return False
 
+    def hits_poly(self, poly):
+        """Whether a convex outline is out of the arena or over a blocked
+        cell."""
+        side, size = self.side, arena_layout.CELL
+        xs = [p[0] for p in poly]
+        ys = [p[1] for p in poly]
+        if min(xs) < 0 or min(ys) < 0 or max(xs) > side or max(ys) > side:
+            return True
+        for cx in range(int(min(xs) // size), int(max(xs) // size) + 1):
+            for cy in range(int(min(ys) // size), int(max(ys) // size) + 1):
+                if (cx, cy) in self.blocked and polys_overlap(poly, (
+                        (cx * size, cy * size), ((cx + 1) * size, cy * size),
+                        ((cx + 1) * size, (cy + 1) * size),
+                        (cx * size, (cy + 1) * size))):
+                    return True
+        return False
+
     def zone(self, x, y):
         return zone_of(self.zones, x * 100, y * 100)
 
@@ -148,34 +165,67 @@ class Arena:
                 and self.free_cell((here[0] + dx, here[1]))
                 and self.free_cell((here[0], here[1] + dy)))
 
-    def free_spot_near(self, x, y):
-        """The free cell centre nearest x, y, with room for a robot."""
+    def free_spot_near(self, x, y, body=None):
+        """The free cell centre nearest x, y, with room for a robot (a
+        Body's whole outline, turned any way, when given one)."""
         size = arena_layout.CELL
         best = None
         for cx in range(self.cells):
             for cy in range(self.cells):
                 px, py = (cx + 0.5) * size, (cy + 0.5) * size
-                if self.hits(px, py):
+                if self.hits(px, py, body.reach if body else ROBOT_RADIUS):
                     continue
                 d = (px - x) ** 2 + (py - y) ** 2
                 if best is None or d < best[0]:
                     best = (d, px, py)
+        if best is None:
+            raise ValueError("the robot does not fit in this arena")
         return best[1], best[2]
 
 
+class Body:
+    """A robot from CAD: a convex outline (corners in metres, origin on the
+    axle, facing +x) and a drive. spec is a robot_cad.RobotSpec. A robot
+    with no Body is the plain round one."""
+
+    def __init__(self, spec):
+        self.spec = spec
+        self.corners = [tuple(p) for p in spec.corners()]
+        self.reach = max(math.hypot(x, y) for x, y in self.corners)
+        self.front = max(x for x, _ in self.corners)
+        self.drivetrain = spec.drivetrain
+        self.max_speed = spec.top_speed
+        self.max_turn = spec.top_turn
+        self.accel = spec.accel
+        self.track = spec.track_width
+        self.spin_reach = (spec.track_width if spec.drivetrain
+                           == "differential" else
+                           (spec.length + spec.width) / 2)
+
+    def poly(self, x, y, heading):
+        c, s = math.cos(heading), math.sin(heading)
+        return [(x + c * px - s * py, y + s * px + c * py)
+                for px, py in self.corners]
+
+
 class Robot:
-    def __init__(self, index, x, y, heading, team):
+    def __init__(self, index, x, y, heading, team, body=None):
         self.index = index
         self.x, self.y, self.heading = x, y, heading
         self.speed = 0.0
+        self.side = 0.0  # sideways speed, mecanum only
         self.vx = self.vy = 0.0
         self.carrying = []
         self.team = team
+        self.body = body
+        self.front = body.front if body else ROBOT_RADIUS
 
     def pose(self):
         return {"x": self.x, "y": self.y, "heading": self.heading,
                 "speed": self.speed, "vx": self.vx, "vy": self.vy,
-                "carrying": list(self.carrying)}
+                "carrying": list(self.carrying), "front": self.front,
+                **({"max_speed": self.body.max_speed,
+                    "max_turn": self.body.max_turn} if self.body else {})}
 
 
 # Policies
@@ -258,7 +308,7 @@ class Greedy:
         pucks.sort(key=lambda p: math.hypot(p["x"] - me["x"], p["y"] - me["y"])
                    - 0.1 * worth[p["colour"]])
         target = pucks[0]
-        reach = ROBOT_RADIUS + GRAB_REACH
+        reach = me["front"] + GRAB_REACH
         d = math.hypot(target["x"] - me["x"], target["y"] - me["y"])
         if d <= reach and abs(angle_to(obs, target["x"], target["y"])) < 0.6:
             return 0.0, 0.0, "grab"
@@ -278,10 +328,11 @@ class Human:
     and a CPU robot share one code path."""
 
     def reset(self, seed, index):
-        self.forward = self.turn = 0.0
+        self.forward = self.turn = self.strafe = 0.0
         self.action = None
 
-    def set(self, forward=0.0, turn=0.0, action=None):
+    def set(self, forward=0.0, turn=0.0, action=None, strafe=0.0):
+        self.strafe = max(-1.0, min(1.0, float(strafe)))
         self.forward = max(-1.0, min(1.0, float(forward)))
         self.turn = max(-1.0, min(1.0, float(turn)))
         if action in ("grab", "drop"):
@@ -289,7 +340,11 @@ class Human:
 
     def act(self, obs):
         action, self.action = self.action, None
-        return self.forward * MAX_SPEED, self.turn * MAX_TURN, action
+        me = obs["me"]  # a CAD robot has its own top speeds
+        top = me.get("max_speed", MAX_SPEED)
+        spin = me.get("max_turn", MAX_TURN)
+        return (self.forward * top, self.turn * spin, action,
+                self.strafe * top)
 
 
 POLICIES = {"idle": Idle, "random": RandomDriver, "greedy": Greedy,
@@ -365,19 +420,23 @@ class Match:
     robot per log_every seconds (None: nothing is recorded)."""
 
     def __init__(self, arena, policies, seed=0, ruleset="V1", seconds=120.0,
-                 per_colour=6, log=None, log_every=0.5, scores=None):
+                 per_colour=6, log=None, log_every=0.5, scores=None,
+                 bodies=None):
         self.arena, self.policies = arena, policies
         self.seed, self.ruleset, self.seconds = seed, ruleset, seconds
         self.log = log
         rng = random.Random(seed)
         self.scores = scores or scorer(ruleset)
+        bodies = list(bodies or []) + [None] * len(policies)  # robot_cad
         self.robots = []
         for i in range(len(policies)):
             fx, fy = CORNERS[i % len(CORNERS)]
-            x, y = arena.free_spot_near(fx * arena.side, fy * arena.side)
+            x, y = arena.free_spot_near(fx * arena.side, fy * arena.side,
+                                        bodies[i])
             heading = math.atan2(arena.side / 2 - y,
                                  arena.side / 2 - x)  # to the middle
-            self.robots.append(Robot(i, x, y, heading, team_for(ruleset, i)))
+            self.robots.append(Robot(i, x, y, heading, team_for(ruleset, i),
+                                     bodies[i]))
         colours = (["red", "blue", "yellow"] if ruleset == "V1"
                    else V2_COLOURS)
         self.tokens = spawn_tokens(arena, rng, colours, per_colour,
@@ -439,8 +498,14 @@ class Match:
                    "ruleset": self.ruleset, "route": arena.route,
                    "others": [o.pose() for o in robots if o is not r],
                    "arena": arena}
-            speed, turn, action = policy.act(obs)
-            move(arena, r, robots, speed, turn)
+            command = policy.act(obs)
+            speed, turn, action = command[:3]
+            if r.body:  # a CAD robot; a 4th value is the sideways speed
+                move_body(arena, r, robots, speed, turn,
+                          command[3] if len(command) > 3 else 0.0)
+                push_tokens(arena, r, tokens)
+            else:
+                move(arena, r, robots, speed, turn)
             if action == "grab":
                 grab(r, tokens)
             elif action == "drop":
@@ -459,11 +524,12 @@ class Match:
 
 
 def run_match(arena, policies, seed=0, ruleset="V1", seconds=120.0,
-              per_colour=6, log=None, log_every=0.5, scores=None):
+              per_colour=6, log=None, log_every=0.5, scores=None,
+              bodies=None):
     """Play one match flat out; returns a dict with each robot's score, the
     tokens per zone and how many steps it took."""
     match = Match(arena, policies, seed, ruleset, seconds, per_colour, log,
-                  log_every, scores)
+                  log_every, scores, bodies)
     while match.step():
         pass
     return match.result()
@@ -490,11 +556,120 @@ def move(arena, r, robots, speed, turn):
     r.x, r.y = x, y
 
 
+def clash(arena, r, robots, x, y, heading):
+    """Whether robot r, if at x, y facing heading, is in a wall, out of the
+    arena or in another robot."""
+    body = r.body
+    poly = body.poly(x, y, heading)
+    if arena.hits_poly(poly):
+        return True
+    for o in robots:
+        if o is r:
+            continue
+        far = (body.reach + (o.body.reach if o.body else ROBOT_RADIUS))
+        if math.hypot(x - o.x, y - o.y) >= far:
+            continue
+        other = (o.body.poly(o.x, o.y, o.heading) if o.body
+                 else circle_poly(o.x, o.y, ROBOT_RADIUS))
+        if polys_overlap(poly, other):
+            return True
+    return False
+
+
+def move_body(arena, r, robots, speed, turn, strafe=0.0):
+    """move() for a robot with a Body: its own top speed, turn, push and
+    drive, and its outline against walls and robots."""
+    body = r.body
+    top = body.max_speed
+    if body.drivetrain == "differential":
+        # Each side's wheels turn at most at top: turning takes from going.
+        left = speed - turn * body.track / 2
+        right = speed + turn * body.track / 2
+        scale = max(1.0, abs(left) / top, abs(right) / top)
+        speed, turn = speed / scale, turn / scale
+        strafe = 0.0
+    else:
+        # Mecanum: forward, sideways and spin share the wheels' speed.
+        demand = abs(speed) + abs(strafe) + abs(turn) * body.spin_reach / 2
+        scale = max(1.0, demand / top)
+        speed, strafe, turn = speed / scale, strafe / scale, turn / scale
+    step = body.accel * DT
+    r.speed += max(-step, min(step, speed - r.speed))
+    r.side += max(-step, min(step, strafe - r.side))
+    heading = (r.heading + turn * DT + math.pi) % (2 * math.pi) - math.pi
+    if clash(arena, r, robots, r.x, r.y, heading) and not clash(
+            arena, r, robots, r.x, r.y, r.heading):
+        heading = r.heading  # no turning into a wall
+    r.heading = heading
+    c, s = math.cos(heading), math.sin(heading)
+    dx = (r.speed * c - r.side * s) * DT
+    dy = (r.speed * s + r.side * c) * DT
+    x, y = r.x, r.y
+    # Slide along a wall: try the whole move, then each axis.
+    for nx, ny in ((x + dx, y + dy), (x + dx, y), (x, y + dy)):
+        if not clash(arena, r, robots, nx, ny, heading):
+            x, y = nx, ny
+            break
+    r.vx, r.vy = (x - r.x) / DT, (y - r.y) / DT
+    if (x, y) == (r.x, r.y):
+        r.speed = r.side = 0.0
+    r.x, r.y = x, y
+
+
+def circle_poly(x, y, radius, sides=12):
+    return [(x + radius * math.cos(2 * math.pi * i / sides),
+             y + radius * math.sin(2 * math.pi * i / sides))
+            for i in range(sides)]
+
+
+def polys_overlap(a, b):
+    """Whether two convex outlines overlap (separating axis test)."""
+    for poly in (a, b):
+        for i in range(len(poly)):
+            x1, y1 = poly[i]
+            x2, y2 = poly[(i + 1) % len(poly)]
+            nx, ny = y2 - y1, x1 - x2
+            lo_a = min(nx * px + ny * py for px, py in a)
+            hi_a = max(nx * px + ny * py for px, py in a)
+            lo_b = min(nx * px + ny * py for px, py in b)
+            hi_b = max(nx * px + ny * py for px, py in b)
+            if hi_a <= lo_b or hi_b <= lo_a:
+                return False
+    return True
+
+
+def push_tokens(arena, r, tokens):
+    """Pucks the robot's outline runs into are shoved clear of it (a puck
+    that would go into a wall stays: the robot is held by it)."""
+    poly = r.body.poly(r.x, r.y, r.heading)
+    count = len(poly)
+    for puck in tokens:
+        if math.hypot(puck["x"] - r.x, puck["y"] - r.y) > (
+                r.body.reach + PUCK_RADIUS):
+            continue
+        # The edge the puck is nearest to, as a distance outside it
+        # (negative inside); the outline is counter-clockwise.
+        best, normal = None, None
+        for i in range(count):
+            x1, y1 = poly[i]
+            x2, y2 = poly[(i + 1) % count]
+            length = math.hypot(x2 - x1, y2 - y1) or 1e-9
+            nx, ny = (y2 - y1) / length, (x1 - x2) / length
+            d = (puck["x"] - x1) * nx + (puck["y"] - y1) * ny
+            if best is None or d > best:
+                best, normal = d, (nx, ny)
+        if best < PUCK_RADIUS:
+            gap = PUCK_RADIUS - best
+            nx, ny = puck["x"] + normal[0] * gap, puck["y"] + normal[1] * gap
+            if not arena.hits(nx, ny, PUCK_RADIUS):
+                puck["x"], puck["y"] = nx, ny
+
+
 def grab(r, tokens):
     if len(r.carrying) >= CARRY:
         return
-    fx = r.x + math.cos(r.heading) * (ROBOT_RADIUS + GRAB_REACH / 2)
-    fy = r.y + math.sin(r.heading) * (ROBOT_RADIUS + GRAB_REACH / 2)
+    fx = r.x + math.cos(r.heading) * (r.front + GRAB_REACH / 2)
+    fy = r.y + math.sin(r.heading) * (r.front + GRAB_REACH / 2)
     near = [p for p in tokens
             if math.hypot(p["x"] - fx, p["y"] - fy) <= GRAB_REACH]
     if near:
@@ -517,13 +692,15 @@ def drop(r, tokens):
 
 def play(args):
     """One match from a plain tuple, so a process pool can run it."""
-    layout, names, seed, ruleset, seconds, per_colour, swap = args
+    layout, names, seed, ruleset, seconds, per_colour, swap, specs = args
     arena = ARENAS.get(layout) or ARENAS.setdefault(layout, Arena(layout))
     order = list(range(len(names)))
     if swap and seed % 2:
         order.reverse()
     policies = [POLICIES[names[i]]() for i in order]
-    result = run_match(arena, policies, seed, ruleset, seconds, per_colour)
+    bodies = [make_body(specs[i]) for i in order]
+    result = run_match(arena, policies, seed, ruleset, seconds, per_colour,
+                       bodies=bodies)
     # Report by policy, not by start spot.
     by_policy, started = [None] * len(names), [None] * len(names)
     for spot, i in enumerate(order):
@@ -538,16 +715,26 @@ def play(args):
 ARENAS = {}
 
 
+def make_body(spec):
+    """A Body from a RobotSpec or its dict, or None."""
+    if spec is None:
+        return None
+    from robogame_sim.robot_cad import RobotSpec
+    return Body(spec if isinstance(spec, RobotSpec) else RobotSpec(**spec))
+
+
 def run_many(layout, names, matches, ruleset="V1", seconds=120.0, seed=1,
-             per_colour=6, jobs=1, swap=True):
+             per_colour=6, jobs=1, swap=True, specs=None):
     """Play matches; returns {"matches", "wins", "draws", "mean", "gain", "wall",
     "speedup", "results"}. Seeds run seed, seed + 1, ... and the robots swap
-    start spots on odd seeds so a spot's edge cancels out."""
+    start spots on odd seeds so a spot's edge cancels out. specs: one
+    robot_cad RobotSpec dict (or None for the round robot) per policy."""
+    specs = list(specs or []) + [None] * len(names)
     for name in names:
         if name not in POLICIES:
             raise ValueError(f"unknown policy {name!r}; have "
                              f"{', '.join(sorted(POLICIES))}")
-    work = [(layout, names, seed + i, ruleset, seconds, per_colour, swap)
+    work = [(layout, names, seed + i, ruleset, seconds, per_colour, swap, specs)
             for i in range(matches)]
     start = time.time()
     if jobs > 1:
@@ -596,6 +783,9 @@ def main(argv=None):
     parser.add_argument("--tokens", type=int, default=6,
                         help="pucks of each colour")
     parser.add_argument("--jobs", type=int, default=1)
+    parser.add_argument("--robot", default="",
+                        help="a saved CAD robot per policy, comma separated "
+                        "(- for the round one); see the Robots tab")
     parser.add_argument("--no-swap", action="store_true")
     parser.add_argument("--log", metavar="DIR",
                         help="write match-SEED.jsonl for the first "
@@ -611,6 +801,15 @@ def main(argv=None):
                         help="print the summary as JSON")
     args = parser.parse_args(argv)
     names = [n.strip() for n in args.policy.split(",") if n.strip()]
+    specs = []
+    if args.robot:
+        from robogame_sim import robot_cad
+        try:
+            specs = [None if n.strip() in ("", "-")
+                     else robot_cad.load(n.strip()).as_dict()
+                     for n in args.robot.split(",")]
+        except ValueError as error:
+            parser.error(str(error))
 
     if args.play:
         from robogame_sim import sim_server
@@ -623,7 +822,7 @@ def main(argv=None):
     try:
         summary = run_many(args.layout, names, args.matches, args.ruleset,
                            args.seconds, args.seed, args.tokens, args.jobs,
-                           not args.no_swap)
+                           not args.no_swap, specs)
     except (ValueError, OSError) as error:
         parser.error(str(error))
 
@@ -634,7 +833,8 @@ def main(argv=None):
             seed = args.seed + i
             rows = []
             run_match(arena, [POLICIES[n]() for n in names], seed,
-                      args.ruleset, args.seconds, args.tokens, log=rows)
+                      args.ruleset, args.seconds, args.tokens, log=rows,
+                      bodies=[make_body(x) for x in specs])
             with open(os.path.join(args.log, f"match-{seed}.jsonl"),
                       "w") as file:
                 file.writelines(json.dumps(row) + "\n" for row in rows)
