@@ -5,7 +5,7 @@ Tracked tasks and features for the senior design capstone. Items here show up in
 ## Up Next
 
 <!-- Add meeting decisions and upcoming features here as `- [ ] ...` -->
-- [ ] Ship game-day work to main: install guide, one-command installer, Scoring tab, PR #59
+- [x] Ship game-day work to main: install guide, one-command installer, Scoring tab, PR #59
 
 ## Backlog
 
