@@ -5,6 +5,7 @@ Tracked tasks and features for the senior design capstone. Items here show up in
 ## Up Next
 
 <!-- Add meeting decisions and upcoming features here as `- [ ] ...` -->
+- [ ] Ship game-day work to main: install guide, one-command installer, Scoring tab, PR #59
 
 ## Backlog
 
@@ -12,15 +13,15 @@ Tracked tasks and features for the senior design capstone. Items here show up in
 
 ## Dec 2 Playtest
 
-- [x] MVP: count tokens per zone automatically from the overhead camera (color tracking) and feed the Teams score calculator, replacing typed counts (still to do: tune colours and zones on the real camera and pucks)
+- [x] MVP: count tokens per zone automatically from the overhead camera (color tracking) and feed the Teams score calculator, replacing typed counts (still to do: tune colours and zones on the real camera and pucks, now done in the app with the Scoring tab's Calibrate, Draw and Self-test)
 - [x] MVP: match timer in the Gamemaster (start/pause/reset, visible countdown, freezes scores at time up)
 - [x] MVP: easy how-to-play instructions screen for players and capstone-day visitors (per ruleset)
 - [ ] One-command Ubuntu 24.04/26.04 install with ROS 2 + Gazebo, Camera view on 24.04, and a one-page game-day install guide
-- [ ] Verify a fresh game-day install on Ubuntu 24.04 and 26.04 with a full Gamemaster click-through
+- [ ] Verify a fresh game-day install on Ubuntu 24.04 and 26.04 with a full Gamemaster click-through (include the Scoring tab: Get ready, Self-test, draw zones, Calibrate, a short match to the buzzer and its CSV, the tag sheet)
 
 ## Capstone: Up Next
 
-- [ ] Track robots from the overhead camera without AprilTags on them (research and prototype in the Vision tab)
+- [ ] Track robots from the overhead camera without AprilTags on them (research and prototype in the Vision tab; builds on the Scoring tab's match CSV, which already logs tagged robots' place, heading and speed in scoring.Scoring.sample: extend it, don't rebuild)
 - [ ] Verify the Arch install on the Arch PC: ./install.sh (distrobox robogame box), build, pytest, Gamemaster and a headless Gazebo run; note results in README (replaces the earlier Docker item)
 - [ ] Automate scoring and data logging (2D sim already logs match data: match_sim --log; real-match logging still to do; builds on the token counter in token_count.py, which already feeds the Teams scores: extend it, don't rebuild; still to do: logging) (token value x zone multiplier; log robot position, velocity, heading, tokens per zone) using the overhead camera, token color tracking and AprilTags
 - [x] Build a robot simulation like the arena editor: drop in CAD files (STL now; add Onshape/Inventor/STEP formats) and test a robot in sim — done in #53
