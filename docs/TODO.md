@@ -15,6 +15,8 @@ Tracked tasks and features for the senior design capstone. Items here show up in
 - [x] MVP: count tokens per zone automatically from the overhead camera (color tracking) and feed the Teams score calculator, replacing typed counts (still to do: tune colours and zones on the real camera and pucks)
 - [x] MVP: match timer in the Gamemaster (start/pause/reset, visible countdown, freezes scores at time up)
 - [x] MVP: easy how-to-play instructions screen for players and capstone-day visitors (per ruleset)
+- [ ] One-command Ubuntu 24.04/26.04 install with ROS 2 + Gazebo, Camera view on 24.04, and a one-page game-day install guide
+- [ ] Verify a fresh game-day install on Ubuntu 24.04 and 26.04 with a full Gamemaster click-through
 
 ## Capstone: Up Next
 
@@ -22,7 +24,8 @@ Tracked tasks and features for the senior design capstone. Items here show up in
 - [ ] Verify the Arch install on the Arch PC: ./install.sh (distrobox robogame box), build, pytest, Gamemaster and a headless Gazebo run; note results in README (replaces the earlier Docker item)
 - [ ] Automate scoring and data logging (2D sim already logs match data: match_sim --log; real-match logging still to do; builds on the token counter in token_count.py, which already feeds the Teams scores: extend it, don't rebuild; still to do: logging) (token value x zone multiplier; log robot position, velocity, heading, tokens per zone) using the overhead camera, token color tracking and AprilTags
 - [x] Build a robot simulation like the arena editor: drop in CAD files (STL now; add Onshape/Inventor/STEP formats) and test a robot in sim — done in #53
-- [ ] Robot lab: drop in a robot STL in the Gamemaster and test it in the 2D sim (STL, OBJ, 3MF and STEP readers done; URDF export and 3D sim still to do)
+- [ ] Robot lab: export a URDF/SDF from a lab robot so it can spawn in Gazebo, and test it in the 3D sim (STL/OBJ/3MF/STEP drop-in and 2D sim done in #56; STEP still untested with real cadquery)
+- [x] Robot lab: STEP, OBJ and 3MF readers in robot_cad.READERS
 
 ## Capstone: Later
 
