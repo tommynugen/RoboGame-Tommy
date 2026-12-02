@@ -341,11 +341,17 @@ function paint(app) {
     sim && sim.exit && !sim.running && !sim.stopped ? "logs"
     : sim && sim.running ? "gazebo" : "editor";
 
-  // The BLE bridge to the real robots, shown once it is started.
+  // The BLE bridge to the real robots, shown once it is started or failed.
   const bridge = app.bridge;
+  const bridgeFailed = bridge && bridge.state === "stopped"
+    && bridge.exit != null && bridge.exit !== 0 && bridge.exit !== -2;
   document.getElementById("bridge").hidden =
-    !bridge || bridge.state === "stopped";
-  if (bridge && bridge.state !== "stopped") {
+    !bridge || (bridge.state === "stopped" && !bridgeFailed);
+  if (bridgeFailed) {
+    chip("bridge", `Bridge stopped (exit ${bridge.exit})`, "bad",
+         bridge.error ? `${bridge.error} See Logs.`
+         : `The BLE bridge ended with code ${bridge.exit}. See Logs.`);
+  } else if (bridge && bridge.state !== "stopped") {
     const look = { found: "good", lost: "bad" }[bridge.state] || "warn";
     chip("bridge", `Bridge: ${bridge.state}`, look,
          `${bridge.robots} real robot${bridge.robots === 1 ? "" : "s"} `

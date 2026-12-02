@@ -20,6 +20,14 @@ if command -v curl >/dev/null && curl -s -o /dev/null -m 1 http://localhost:8766
     exec xdg-open http://localhost:8766/
 fi
 
+# Inside a distrobox, the host's D-Bus system bus (used by BlueZ for BLE
+# robots and Bluetooth controller pairing) is under /run/host/run/dbus.
+if [ -z "${DBUS_SYSTEM_BUS_ADDRESS:-}" ] \
+    && [ ! -S /run/dbus/system_bus_socket ] \
+    && [ -S /run/host/run/dbus/system_bus_socket ]; then
+    export DBUS_SYSTEM_BUS_ADDRESS="unix:path=/run/host/run/dbus/system_bus_socket"
+fi
+
 # Which ROS: $ROS_DISTRO, else the one install.sh used, else any found.
 distro="${ROS_DISTRO:-}"
 [ -n "$distro" ] || distro="$(cat "${XDG_CONFIG_HOME:-$HOME/.config}/robogame/ros_distro" 2>/dev/null)"

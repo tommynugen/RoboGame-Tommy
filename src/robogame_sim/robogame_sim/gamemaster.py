@@ -386,7 +386,9 @@ def status(console, sim, book, bridge=None, upkeep=None, chase=None,
     if bridge is not None:
         state = bridge.status()
         reply["bridge"] = {"state": state["state"],
-                           "robots": len(state["robots"])}
+                           "robots": len(state["robots"]),
+                           "error": state["error"],
+                           "exit": state["exit"]}
     if sim is not None:
         state = sim.status()
         reply["sim"] = {key: state.get(key)
