@@ -1,5 +1,7 @@
 # Robogame testing fork: Gazebo sim
 
+**Installing on game day? Read [docs/INSTALL-GAME-DAY.md](docs/INSTALL-GAME-DAY.md): one command, one page.**
+
 A Gazebo sim for trying the ROBOGAME-2.0 robots and nodes: the arena, the
 robots, their firmware, a chase planner, a layout editor and a robot
 console. Below, "the repo" means the ROBOGAME-2.0 repo, which this sim
@@ -56,7 +58,7 @@ again to update.
 | System | ROS 2 | What works |
 | --- | --- | --- |
 | Ubuntu 26.04 | Lyrical, Gazebo Jetty | everything (what the sim is built and checked on) |
-| Ubuntu 24.04 | Jazzy, Gazebo Harmonic | everything but the Camera view card (Qt 6); sim not yet checked |
+| Ubuntu 24.04 | Jazzy, Gazebo Harmonic | everything, the Camera view card built on Qt 5 (Gazebo Harmonic) |
 | Ubuntu 22.04 | Humble, no Gazebo | the app, real robots and the BLE bridge; no Gazebo sim |
 | Arch Linux | Lyrical in an Ubuntu 26.04 distrobox (`--arch4edu`: ROS 2 from arch4edu, no Gazebo) | as Ubuntu 26.04; BLE inside the box not yet checked |
 | Any Linux, `--no-ros` | none | editor, Setup, Vision, Teams, 2D chase, Logs |
@@ -128,6 +130,14 @@ each. (Checked 2026-11-19: all of these in the workflow, the app answering
 `/api/app` on each, with the robot console on wherever ROS is.) (Checked 2026-11-19 in the same workflow: apt sizes on 26.04, ROS 2
 Lyrical 818 MB and Gazebo 1952 MB more; arch4edu's three pacman steps
 157, 225 and 1481 MiB. The Arch distrobox size is an estimate.)
+
+Checked 2026-12-02: `install.sh` in a fresh `ubuntu:24.04` container ran
+with no questions and built the Camera view card (`libRobogameView.so`)
+against Gazebo Harmonic and Qt 5 (the card's CMake picks Qt 5 or Qt 6 by
+which Gazebo it finds). It now writes `~/robogame-install.log`, prints a
+red message on failure, adds you to the `video` group and opens the app
+when a screen is there (`--no-launch` skips that). Not opened in Gazebo
+on 24.04 here: only the build was checked.
 
 Checked 2026-12-01 on an Arch PC (Hyprland, NVIDIA, Podman 6.2,
 distrobox 1.8.2): `./install.sh --box` ran again over an existing

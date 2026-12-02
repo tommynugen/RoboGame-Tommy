@@ -5,10 +5,12 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/tommynugen/Robogame-Tommy/main/install.sh | bash
 #
-# or from a checkout: ./install.sh. It asks for your password once (sudo).
+# or from a checkout: ./install.sh. It asks for your password once (sudo)
+# and nothing else: Gazebo is installed without asking. Everything it says
+# is also written to ~/robogame-install.log. When it finishes it opens the app.
 #
 #   Ubuntu 26.04  ROS 2 Lyrical + Gazebo Jetty     (what the sim is built on)
-#   Ubuntu 24.04  ROS 2 Jazzy + Gazebo Harmonic    (no Camera view card)
+#   Ubuntu 24.04  ROS 2 Jazzy + Gazebo Harmonic    (Camera view card on Qt 5)
 #   Ubuntu 22.04  ROS 2 Humble, no Gazebo sim      (editor, console, robots)
 #   Arch Linux    Ubuntu 26.04 in a distrobox      (the same as 26.04)
 #                 or --arch4edu: ROS 2 for Arch itself, no Gazebo
@@ -18,14 +20,14 @@
 #   --box              ROS and Gazebo in an Ubuntu 26.04 distrobox (the default
 #                      on Arch; also Fedora or any Linux with distrobox)
 #   --arch4edu         Arch: ROS 2 from the arch4edu repo instead, no Gazebo
-#   --sim / --no-sim   install the Gazebo simulator or not, without asking
-#                      (it asks when run in a terminal; the answer is yes when
-#                      there is nobody to ask)
+#   --sim / --no-sim   install the Gazebo simulator or not (the default is yes,
+#                      without asking)
 #   --no-ros           no ROS at all: the app in a Python venv, for any Linux
 #                      (editor, vision, teams and chase tabs; no robot console)
 #   --dir PATH         where to put the repo (default ~/Robogame-Tommy)
 #   --no-cloudflared   skip cloudflared (the Teams tab's public sign-up link)
 #   --no-menu          skip the app menu entry
+#   --no-launch        do not open the app when done
 set -euo pipefail
 
 REPO_URL="https://github.com/tommynugen/Robogame-Tommy.git"
@@ -38,6 +40,7 @@ box=0
 want_sim=""
 cloudflared=1
 menu=1
+launch=1
 while [ $# -gt 0 ]; do
     case "$1" in
         --ros) distro="$2"; shift ;;
@@ -49,34 +52,39 @@ while [ $# -gt 0 ]; do
         --dir) dir="$2"; shift ;;
         --no-cloudflared) cloudflared=0 ;;
         --no-menu) menu=0 ;;
-        -h|--help) sed -n '2,31p' "$0" 2>/dev/null || true; exit 0 ;;
+        --no-launch) launch=0 ;;
+        -h|--help) sed -n '2,35p' "$0" 2>/dev/null || true; exit 0 ;;
         *) echo "Unknown option $1 (try --help)"; exit 2 ;;
     esac
     shift
 done
 
-step() { printf '\n\033[1;36m== %s\033[0m\n' "$1"; }
+# Everything printed is also kept in a log file, and a failure ends with a
+# red message saying where it is.
+LOG="${ROBOGAME_INSTALL_LOG:-$HOME/robogame-install.log}"
+{ echo "--- RoboGame install $(date) ---" >>"$LOG"; } 2>/dev/null || LOG=/tmp/robogame-install.log
+exec > >(tee -a "$LOG") 2>&1
+on_exit() {
+    local code=$?
+    [ "$code" = 0 ] && return
+    sleep 0.3
+    printf '\n\033[1;31mThe install did not finish (step: %s).\033[0m\n' "${CURRENT_STEP:-start}"
+    printf '\033[1;31mSend this file to Tommy: %s\033[0m\n' "$LOG"
+    printf '\033[1;31mYou can run the same command again; it picks up where it stopped.\033[0m\n'
+}
+trap on_exit EXIT
+
+step() { CURRENT_STEP="$1"; printf '\n\033[1;36m== %s\033[0m\n' "$1"; }
 warn() { printf '\033[1;33m%s\033[0m\n' "$1"; }
 die() { printf '\033[1;31m%s\033[0m\n' "$1"; exit 1; }
 need_sudo() { if [ "$(id -u)" = 0 ]; then "$@"; else sudo "$@"; fi; }
 has() { command -v "$1" >/dev/null; }
-# A yes/no question on the terminal. With no terminal (curl | bash in a
-# script, CI) the answer is yes.
-ask_yes() {
-    local reply=""
-    { printf '%s [Y/n] ' "$1" >/dev/tty && read -r reply </dev/tty; } 2>/dev/null || { echo; return 0; }
-    case "$reply" in [nN]*) return 1 ;; esac
-    return 0
-}
-GAZEBO_WHY="Gazebo is the 3D simulator. With it you can launch arenas from the
-editor, drive simulated robots and try the chase and autonomy without the
-real robots or arena. Skip it if this computer only runs the real game
-(robot console, camera, teams); you can add it later with --sim."
-# Asks once whether to install Gazebo; $1 is how much disk it takes.
+# Gazebo is the 3D simulator. It is installed unless --no-sim says not to;
+# nothing is asked. $1 is how much disk it takes.
 decide_sim() {
     [ -n "$want_sim" ] && return
-    printf '\n%s\nIt needs %s.\n' "$GAZEBO_WHY" "$1"
-    if ask_yes "Install Gazebo to simulate the RoboGame?"; then want_sim=1; else want_sim=0; fi
+    printf '\nInstalling Gazebo, the 3D simulator. It needs %s.\n' "$1"
+    want_sim=1
 }
 # What apt says installing these packages would take, such as "1,234 MB".
 apt_size() {
@@ -92,7 +100,7 @@ else pm=""
 fi
 pkg_install() {
     case "$pm" in
-        apt) need_sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y "$@" ;;
+        apt) need_sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get install -y -o Dpkg::Options::=--force-confold "$@" ;;
         pacman) need_sudo pacman -S --needed --noconfirm "$@" ;;
         dnf) need_sudo dnf install -y "$@" ;;
         *) return 1 ;;
@@ -101,7 +109,7 @@ pkg_install() {
 # Fresh package lists. Arch wants a full upgrade rather than a bare -Sy.
 pkg_refresh() {
     case "$pm" in
-        apt) need_sudo apt-get update -qq ;;
+        apt) need_sudo env DEBIAN_FRONTEND=noninteractive apt-get update -qq ;;
         pacman) need_sudo pacman -Syu --noconfirm ;;
     esac
 }
@@ -219,7 +227,7 @@ if [ "$box" = 1 ]; then
         fi
         distrobox create "${create_flags[@]}"
     fi
-    flags=(--dir "$dir" --no-menu --sim)
+    flags=(--dir "$dir" --no-menu --no-launch --sim)
     [ "$cloudflared" = 1 ] || flags+=(--no-cloudflared)
     # The box shares home, so the repo and its build are the same folder.
     distrobox enter "$BOX" -- bash "$dir/install.sh" "${flags[@]}"
@@ -230,6 +238,10 @@ if [ "$box" = 1 ]; then
     step "Done"
     echo "Open RoboGame Gamemaster from the app menu, or run:"
     echo "  distrobox enter $BOX -- $dir/scripts/desktop/gamemaster.sh"
+    if [ "$launch" = 1 ] && { [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; }; then
+        echo "Opening the app..."
+        nohup setsid distrobox enter "$BOX" -- "$dir/scripts/desktop/gamemaster.sh" >/dev/null 2>&1 </dev/null &
+    fi
     exit 0
 fi
 
@@ -282,8 +294,12 @@ elif [ "$no_ros" = 0 ]; then
         decide_sim "${gz_size:-a few GB} more disk space"
         if [ "$want_sim" = 1 ]; then
             pkg_install "ros-$distro-ros-gz"
-            # Qt 6 for the Camera view card in Gazebo Jetty's side panel.
-            [ "$distro" = lyrical ] && pkg_maybe qt6-base-dev qt6-declarative-dev
+            # Qt for the Camera view card in Gazebo's side panel: Qt 6 for
+            # Jetty (Lyrical), Qt 5 for Harmonic (Jazzy).
+            case "$distro" in
+                lyrical) pkg_maybe qt6-base-dev qt6-declarative-dev ;;
+                jazzy) pkg_maybe qtbase5-dev qtdeclarative5-dev qtquickcontrols2-5-dev ;;
+            esac
         else
             sim=0
             echo "Skipping Gazebo. Run this again with --sim to add it."
@@ -321,10 +337,12 @@ if [ "$no_ros" = 0 ]; then
     # shellcheck disable=SC1090
     source "/opt/ros/$distro/setup.bash"
     set -u
-    # The Camera view card (robogame_gui) needs Gazebo Jetty's Qt 6; on
-    # anything else, or if it fails, build the rest without it.
-    if [ "$distro" != lyrical ] || [ "$sim" = 0 ] || ! colcon build --symlink-install; then
-        [ "$distro" = lyrical ] && [ "$sim" = 1 ] && warn "The Camera view card did not build; building the rest without it."
+    # The Camera view card (robogame_gui) needs Gazebo and its Qt (6 on
+    # Lyrical, 5 on Jazzy); without Gazebo, or if it fails, build the rest
+    # without it.
+    case "$distro" in lyrical|jazzy) card=1 ;; *) card=0 ;; esac
+    if [ "$card" = 0 ] || [ "$sim" = 0 ] || ! colcon build --symlink-install; then
+        [ "$card" = 1 ] && [ "$sim" = 1 ] && warn "The Camera view card did not build; building the rest without it."
         colcon build --symlink-install --packages-skip robogame_gui
     fi
     mkdir -p "$HOME/.config/robogame"
@@ -341,6 +359,13 @@ else
         echo "cadquery not installed: the Robot lab will read STL, OBJ and 3MF only"
 fi
 
+# The webcam is /dev/video*, which only the "video" group may open on some
+# systems. Takes effect at the next login.
+if [ "$(id -u)" != 0 ] && [ -n "${USER:-}" ] && ! id -nG | grep -qw video; then
+    need_sudo usermod -aG video "$USER" 2>/dev/null \
+        && warn "Added you to the video group (webcam access). Log out and in again if the camera is not found." || true
+fi
+
 # -- app menu ----------------------------------------------------------------
 if [ "$menu" = 1 ]; then
     step "App menu"
@@ -348,7 +373,13 @@ if [ "$menu" = 1 ]; then
 fi
 
 step "Done"
+printf '\033[1;32mRoboGame is installed.\033[0m\n'
 echo "Open RoboGame Gamemaster from the app menu, or run:"
 echo "  $dir/scripts/desktop/gamemaster.sh"
 [ "$no_ros" = 1 ] && echo "(Without ROS: the robot console and BLE bridge tabs stay off.)"
+# Open the app when there is a screen to show it on.
+if [ "$launch" = 1 ] && { [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; }; then
+    echo "Opening the app..."
+    nohup setsid "$dir/scripts/desktop/gamemaster.sh" >/dev/null 2>&1 </dev/null &
+fi
 exit 0
