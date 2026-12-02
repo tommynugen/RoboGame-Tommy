@@ -23,6 +23,9 @@ jobs:
         run: bash install.sh --no-menu --no-cloudflared
       - name: Disk used by ROS and Gazebo
         run: du -sh /opt/ros
+      - name: Camera view card built (24.04 and 26.04)
+        if: matrix.image != 'ubuntu:22.04'
+        run: ls install/robogame_gui/lib/robogame_gui/libRobogameView.so
       - name: App starts with ROS
         shell: bash
         run: |
