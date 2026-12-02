@@ -125,20 +125,21 @@
   <!-- A tab is a link here and its page, served at /NAME. Alt+1, Alt+2
        and so on show the tabs in this order. -->
   <a href="#setup" data-tab="setup" title="Setup (Alt+1)">Setup</a>
-  <a href="#editor" data-tab="editor" title="Arena editor (Alt+2)">Arena editor</a>
-  <a href="#console" data-tab="console" title="Robot console (Alt+3)">Robot console</a>
-  <a href="#vision" data-tab="vision" title="Vision (Alt+4)">Vision</a>
-  <a href="#chase" data-tab="chase" title="Chase (Alt+5)">Chase</a>
-  <a href="#logs" data-tab="logs" title="Logs (Alt+6)"><span>Logs</span>
+  <a href="#scoring" data-tab="scoring" title="Scoring: run a match (Alt+2)">Scoring</a>
+  <a href="#editor" data-tab="editor" title="Arena editor (Alt+3)">Arena editor</a>
+  <a href="#console" data-tab="console" title="Robot console (Alt+4)">Robot console</a>
+  <a href="#vision" data-tab="vision" title="Vision (Alt+5)">Vision</a>
+  <a href="#chase" data-tab="chase" title="Chase (Alt+6)">Chase</a>
+  <a href="#logs" data-tab="logs" title="Logs (Alt+7)"><span>Logs</span>
     <span class="badge" id="errors" hidden></span></a>
-  <a href="#upkeep" data-tab="upkeep" title="Upkeep (Alt+7)">Upkeep</a>
-  <a href="#teams" data-tab="teams" title="Teams (Alt+8)">Teams</a>
-  <a href="#gazebo" data-tab="gazebo" title="Gazebo (Alt+9)">Gazebo</a>
-  <a href="#howto" data-tab="howto" title="How to play (Alt+0)">How to play</a>
+  <a href="#upkeep" data-tab="upkeep" title="Upkeep (Alt+8)">Upkeep</a>
+  <a href="#teams" data-tab="teams" title="Teams (Alt+9)">Teams</a>
+  <a href="#gazebo" data-tab="gazebo" title="Gazebo (Alt+0)">Gazebo</a>
+  <a href="#howto" data-tab="howto" title="How to play">How to play</a>
   <a href="#lab" data-tab="lab" title="Robot lab">Robot lab</a>
   <a href="#match" data-tab="match" title="2D match sim">2D sim</a>
   <div id="status" aria-live="polite">
-    <button class="chip" id="timer" data-go="teams" hidden>Match</button>
+    <button class="chip" id="timer" data-go="scoring" hidden>Match</button>
     <button class="chip" id="ros" data-go="console">ROS</button>
     <button class="chip" id="sim" data-go="editor">Sim</button>
     <button class="chip" id="bridge" data-go="console" hidden>Bridge</button>
@@ -208,7 +209,7 @@ function remember(key, value) {
 
 let current = null;
 
-// #setup, #editor, #editor/NAME (opens that layout), #console, #vision,
+// #setup, #scoring, #editor, #editor/NAME (opens that layout), #console, #vision,
 // #chase, #logs, #upkeep, #teams, #gazebo, #howto, #lab or #match. With none, the tab shown last, or Setup.
 function show() {
   const [asked, layout] = decodeURIComponent(location.hash.slice(1))
@@ -311,8 +312,8 @@ function paint(app) {
       : (timer.state === "paused" || secs <= 15) ? "warn" : "good";
     chip("timer", label, look,
          unlocked ? "Match time is up (0:00); final counts are unlocked for editing."
-         : timer.frozen ? "Match time is up; scores are frozen. Open Teams to unlock final counts or reset."
-         : "Match timer. Open the Teams tab to control it.");
+         : timer.frozen ? "Match time is up; scores are frozen. Open Scoring to see the results, unlock final counts or reset."
+         : "Match timer. Open the Scoring tab to control it.");
   }
 
   chip("ros", app.console ? "ROS" : "No ROS", app.console ? "good" : "bad",

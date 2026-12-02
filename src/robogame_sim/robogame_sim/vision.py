@@ -266,9 +266,10 @@ class TestCamera:
             frame[y:y + self.size, x:x + self.size] = \
                 images[tag][:, :, None]
         # Tokens in the arena: red, blue and yellow pucks that stay put.
-        inner = right + self.size - margin
+        across = right + self.size - margin
+        down = bottom + self.size - margin
         for (u, v), colour in TEST_TOKENS:
-            centre = (int(margin + u * inner), int(margin + v * inner))
+            centre = (int(margin + u * across), int(margin + v * down))
             cv2.circle(frame, centre, max(4, self.size // 5), colour, -1)
         time.sleep(1 / 30)
         return True, frame
@@ -363,6 +364,20 @@ class Vision:
         self.token_found = []
         self.matrix = None  # the last px to cm matrix, kept if a tag is hidden
         self.on_counts = None
+        # The px to cm matrix in use and where it came from: "tags" (the
+        # corner tags now), "last seen" (a corner tag hidden) or "whole
+        # picture" (none seen yet: the picture's edges are the arena's).
+        self.view_matrix = None
+        self.arena_from = None
+        self.frame_size = None  # [width, height] px
+        self.raw = None  # the last frame as the camera gave it
+        self.tag_cm = {}  # every tag seen in the last frame: (x_cm, y_cm)
+        self.live_zones = {}  # the zones as counted, moved by their tags
+        self.following = {}  # zone: the tag it follows, while seen
+        self.smoother = token_count.Smoother()
+        self.steady = {}  # the counts told on, steadied
+        # Told the token settings when they change here (for saving).
+        self.on_tokens = None
 
     def say(self, text, level="info"):
         if self.book is not None:
@@ -454,8 +469,12 @@ class Vision:
         grey = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
         corners_px, ids = detector.find(grey)
         tags, corners = tags_from_corners(corners_px, ids, settings)
+        # Tokens are counted on the picture as it came, not on the tag
+        # marks drawn over it (red dots and labels would count as red).
+        self.raw = frame.copy()
         draw(frame, tags, corners, settings)
-        counts, found = self.count_tokens(frame, corners, settings)
+        counts, found = self.count_tokens(frame, corners, settings, tags,
+                                          clean=self.raw)
         ok, jpeg = cv2.imencode(
             ".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, settings["jpeg_quality"]])
         if self.publish is not None:
@@ -470,24 +489,55 @@ class Vision:
                 self.frame_number += 1
             self.new_frame.notify_all()
 
-    def count_tokens(self, frame, corners, settings):
-        """Counts the tokens in frame when that is on and the arena is
-        known, draws them on frame, and tells on_counts. Gives (counts,
-        found). The arena's last place is used when a corner tag is
-        hidden for a moment (a robot or a hand over it)."""
+    def count_tokens(self, frame, corners, settings, tags=(), clean=None):
+        """Counts the tokens in frame when that is on, draws them on
+        frame, and tells on_counts the steadied counts. Gives this
+        frame's (counts, found). The arena's last place is used when a
+        corner tag is hidden for a moment (a robot or a hand over it),
+        and the whole picture until the corner tags are first seen.
+        Zones linked to a tag in tags move with it. clean is the
+        picture to count on, when frame has marks drawn on it."""
+        side = settings["arena_cm"]
+        height, width = frame.shape[:2]
+        self.frame_size = [width, height]
+        if corners:
+            self.matrix = arena_matrix(corners, side)
+        matrix, self.arena_from = self.matrix, \
+            "tags" if corners else "last seen"
+        if matrix is None:
+            matrix = arena_matrix(
+                [(width, height), (width, 0), (0, 0), (0, height)], side)
+            self.arena_from = "whole picture"
+        self.view_matrix = matrix
+        self.tag_cm = {}
+        for tag in tags or ():
+            (x, y), = to_cm(matrix, [(tag["x"], tag["y"])])
+            self.tag_cm[int(tag["id"])] = (round(x, 2), round(y, 2))
+        tokens = self.tokens
+        self.live_zones, self.following = token_count.follow_tags(
+            tokens["zones"], tokens.get("tags", {}), self.tag_cm)
         if not self.tokens_on:
             return {}, []
-        if corners:
-            self.matrix = arena_matrix(corners, settings["arena_cm"])
-        if self.matrix is None:
-            return {}, []
-        tokens = self.tokens
-        flat = token_count.top_down(frame, self.matrix, settings["arena_cm"])
+        tokens = dict(tokens, zones=self.live_zones)
+        flat = token_count.top_down(frame if clean is None else clean,
+                                    matrix, side)
         counts, found = token_count.count_tokens(flat, tokens)
-        token_count.draw_overlay(frame, self.matrix, tokens, found, counts)
+        token_count.draw_overlay(frame, matrix, tokens, found, counts)
+        self.steady = self.smoother.add(counts)
         if self.on_counts is not None:
-            self.on_counts(counts)
+            self.on_counts(self.steady)
         return counts, found
+
+    def sample(self, x, y):
+        """The hue, saturation and value round px (x, y) of the last
+        frame, or raises ValueError saying why not."""
+        frame = self.raw
+        if frame is None or not self.running.is_set():
+            raise ValueError("turn the camera on first")
+        found = token_count.hsv_at(frame, x, y)
+        if found is None:
+            raise ValueError("that is off the picture")
+        return found
 
     def wait_frame(self, after, timeout=2.0):
         """The next JPEG after frame number after: (number, jpeg), or
@@ -522,8 +572,16 @@ class Vision:
                 "settings": dict(self.settings),
                 "tokens": {"on": self.tokens_on, "config": self.tokens,
                            "counts": self.token_counts,
+                           "steady": self.steady,
                            "found": len(self.token_found),
-                           "arena_known": self.matrix is not None},
+                           "arena_known": self.matrix is not None,
+                           "live_zones": self.live_zones,
+                           "following": self.following},
+                "frame": self.frame_size,
+                "arena_from": self.arena_from,
+                "matrix": None if self.view_matrix is None
+                else [[float(v) for v in row] for row in self.view_matrix],
+                "tag_cm": {str(k): v for k, v in self.tag_cm.items()},
             }
 
     def change(self, asked):
@@ -547,11 +605,15 @@ class Vision:
         if on is not None and not isinstance(on, bool):
             raise ValueError("on is true or false")
         self.tokens = config
+        self.smoother.clear()
         if on is not None and on != self.tokens_on:
             self.tokens_on = on
             if not on:
                 self.token_counts, self.token_found = {}, []
+                self.steady = {}
             self.say("token counting " + ("on" if on else "off"))
+        if asked and self.on_tokens is not None:
+            self.on_tokens(copy.deepcopy(config))
 
     def cameras(self):
         """The cameras to pick from: those connected, the one in use (it

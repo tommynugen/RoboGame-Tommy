@@ -196,6 +196,7 @@
           <select id="ruleset" aria-label="Ruleset">
             <option value="V1">V1: points per token</option>
             <option value="V2">V2: zone multipliers</option>
+            <option value="Zones">Zones: token value × zone multiplier</option>
           </select></label>
         <button type="button" id="open-howto">How to play</button>
       </div>
@@ -218,6 +219,10 @@
         in the order typed here, and picks a 2x colour (worth 2) and a decoy colour
         (worth -1 a token). Other colours are worth 1.</p>
     </form>
+    <p id="zones-rules">Zones: every token colour's value and every zone's
+      multiplier (and which team owns a zone) are set in the
+      <a href="/scoring" id="open-scoring">Scoring tab</a>'s
+      match settings. Teams only give a name.</p>
     <p id="tokens-note"></p>
   </section>
   <section>
@@ -555,10 +560,12 @@ function paint(state) {
     || (state.public_up ? `Works on mobile data too. On this Wi-Fi: ${state.lan_url}` : "");
   $("public-note").className = !state.public && state.public_note ? "bad" : "";
   const v2 = state.ruleset === "V2";
+  const zoned = state.ruleset === "Zones";
   const typing = (id) => document.activeElement === $(id);
   if (!typing("ruleset")) $("ruleset").value = state.ruleset;
-  $("v1-rules").classList.toggle("hidden", v2);
+  $("v1-rules").classList.toggle("hidden", v2 || zoned);
   $("v2-rules").classList.toggle("hidden", !v2);
+  $("zones-rules").classList.toggle("hidden", !zoned);
   if (!typing("tokens")) $("tokens").value = state.tokens.join(", ");
   if (!typing("multipliers")) {
     $("multipliers").value = state.multipliers.map((m) => `${m}x`).join(", ");
@@ -574,11 +581,12 @@ function paint(state) {
 
   const head = document.createElement("tr");
   head.append(cell("Team", "th"));
-  const columns = v2 ? ["Zone 1", "Zone 2", "Zone 3", "2x", "Decoy"] : state.tokens;
+  const columns = zoned ? ["By hand"]
+    : v2 ? ["Zone 1", "Zone 2", "Zone 3", "2x", "Decoy"] : state.tokens;
   for (const name of columns) {
     const th = cell("", "th");
     th.className = "n";
-    if (!v2) th.append(dot(name));
+    if (!v2 && !zoned) th.append(dot(name));
     th.append(name);
     head.append(th);
   }
@@ -592,6 +600,8 @@ function paint(state) {
     tr.append(cell(team.name));
     if (hidePicks) {
       for (let i = 0; i < columns.length; i++) tr.append(cell(MASK, "n masked"));
+    } else if (zoned) {
+      tr.append(cell(team.adjust ? (team.adjust > 0 ? "+" : "") + team.adjust : "–", "n"));
     } else if (v2) {
       const picks = team.picks;
       for (const m of picks ? picks.zones : [null, null, null]) {
@@ -809,6 +819,12 @@ $("t-len-form").addEventListener("submit", (event) => {
   event.preventDefault();
   sendTimer({ duration: $("t-dur").value });
   $("t-dur").blur();
+});
+$("open-scoring").addEventListener("click", (event) => {
+  if (window.top && window.top !== window) {
+    event.preventDefault();
+    window.top.location.hash = "scoring";
+  }
 });
 $("open-howto").addEventListener("click", () => {
   if (window.top && window.top !== window) window.top.location.hash = "howto";

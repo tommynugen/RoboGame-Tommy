@@ -27,6 +27,12 @@ Serves http://localhost:8766 with these tabs, and the Setup tab:
   and how many points each token colour is worth to it, and the teams so
   far. The sign-up page is open to the network on port 8767 and the teams
   go out on /game/teams. teams.py, teams.html and signup.html.
+- Scoring (#scoring): game day on one screen. The match timer, each
+  team's live score from the camera's token count (token value x zone
+  multiplier) with + and - by hand, the final results at 0:00, the match
+  settings (match length, token values and colours, zones and their
+  multipliers and tags, drawn on the camera picture), a self-test, the
+  printable tag sheet and each match's CSV. scoring.py and scoring.html.
 - Robot lab (#lab): drop in a robot's STL, set its drive, see its
   footprint on the arena, drive it in the 2D sim and run fast matches.
   robot_lab.py, robot_lab.html, robot_cad.py and match_sim.py.
@@ -79,7 +85,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote
 
 from robogame_sim import (app_log, app_window, arena_editor, perception,
-                          teams as teams_tab, vision as vision_tab)
+                          scoring as scoring_tab, teams as teams_tab,
+                          vision as vision_tab)
 from robogame_sim.chase_runs import ChaseRunner
 from robogame_sim.ble_bridge import BridgeRunner
 from robogame_sim.robot_lab import RobotLab
@@ -101,8 +108,8 @@ SETUP_PAGE = os.path.join(HERE, "setup.html")
 GAZEBO_PAGE = os.path.join(HERE, "gazebo.html")
 HOWTO_PAGE = os.path.join(HERE, "howto.html")
 ROBOTS_PAGE = os.path.join(HERE, "robot_lab.html")
-TABS = ("setup", "editor", "console", "vision", "chase", "logs", "upkeep",
-        "teams", "gazebo", "howto", "lab", "match")
+TABS = ("setup", "scoring", "editor", "console", "vision", "chase", "logs",
+        "upkeep", "teams", "gazebo", "howto", "lab", "match")
 # Changes the editor makes as it is used, not worth a log line each.
 QUIET = ("/api/check",)
 PORT = 8766
@@ -121,7 +128,7 @@ the app again. The arena editor works without it.</p>"""
 def handler(console=None, sim=None, book=None, bridge=None, vision=None,
             upkeep=None, chase=None, tags=None, nodes=None, quit=None,
             teams=None, gazebo=None, robots=None, match=None,
-            update=None):
+            update=None, scoring=None):
     """A request handler for the app. console is the RobotConsole node, or
     None to serve the editor alone. sim is the SimRunner behind the
     editor's Launch buttons, or None for none. book is the LogBook the
@@ -135,7 +142,8 @@ def handler(console=None, sim=None, book=None, bridge=None, vision=None,
     app, for the Quit button: POST /api/quit. teams is the Teams tab's
     teams_tab.Teams. gazebo is the Gazebo tab's GazeboView, made on sim
     when None. match is the 2D sim tab's sim_server.MatchTab. update
-    is the Update button's Updater, or None."""
+    is the Update button's Updater, or None. scoring is the Scoring
+    tab's scoring.Scoring, made on vision and teams when None."""
     book = book or app_log.LogBook()
     vision = vision or vision_tab.Vision(book)
     tags = tags or perception.TagRobots(
@@ -145,6 +153,7 @@ def handler(console=None, sim=None, book=None, bridge=None, vision=None,
     gazebo = gazebo or GazeboView(sim)
     robots = robots or RobotLab(book)
     match = match or MatchTab()
+    scoring = scoring or scoring_tab.Scoring(vision, teams, book)
     if console is not None:
         from robogame_sim import robot_console
         console_page = robot_console.PAGE
@@ -230,6 +239,8 @@ def handler(console=None, sim=None, book=None, bridge=None, vision=None,
                 return self.file(SETUP_PAGE, HTML)
             if path == "/teams":
                 return self.file(teams_tab.TAB_PAGE, HTML)
+            if path == "/scoring":
+                return self.file(scoring_tab.PAGE, HTML)
             if path == "/gazebo":
                 return self.file(GAZEBO_PAGE, HTML)
             if path == "/howto":
@@ -258,6 +269,8 @@ def handler(console=None, sim=None, book=None, bridge=None, vision=None,
                 ("console", lambda: nodes.get(path)),
                 ("chase", lambda: chase and chase.get(path)),
                 ("teams", lambda: teams.get(path)),
+                ("scoring", lambda: scoring.get(
+                    path, self.path.partition("?")[2])),
                 ("sim", lambda: robots.get(self.path)),
                 ("sim", lambda: match.get(path)),
                 ("console", lambda: self.console_route("get", path)),
@@ -327,6 +340,7 @@ def handler(console=None, sim=None, book=None, bridge=None, vision=None,
                 ("console", lambda: nodes.post(path, self.read_body)),
                 ("chase", lambda: chase and chase.post(path, self.read_body)),
                 ("teams", lambda: teams.post(path, self.read_body)),
+                ("scoring", lambda: scoring.post(path, self.read_body)),
                 ("sim", lambda: robots.post(path, self.read_body)),
                 ("sim", lambda: match.post(path, self.read_body)),
                 ("upkeep", lambda: update and update.post(
@@ -594,6 +608,10 @@ def main(args=None):
     if console is not None:
         teams.attach(console)
     vision.on_counts = teams.camera_counts
+    scoring = scoring_tab.Scoring(vision, teams, book,
+                                  path=scoring_tab.config_file(),
+                                  folder=scoring_tab.log_folder())
+    scoring.run()
     teams.serve()
     # The page's Quit button sets this; the finally below then stops it all.
     quitting = threading.Event()
@@ -606,7 +624,8 @@ def main(args=None):
     update = Updater(upkeep, book, restart_on)
     server.RequestHandlerClass = handler(console, sim, book, bridge, vision,
                                          upkeep, chase, tags, nodes,
-                                         quitting.set, teams, update=update)
+                                         quitting.set, teams, update=update,
+                                         scoring=scoring)
     server.daemon_threads = True
     threading.Thread(target=server.serve_forever, daemon=True).start()
     say(book, f"RoboGame Gamemaster on {url}, saving layouts to "
@@ -644,6 +663,7 @@ def main(args=None):
         chase.stop()
         bridge.stop()
         upkeep.stop()
+        scoring.stop()
         vision.stop()
         nodes.stop()
         teams.stop()

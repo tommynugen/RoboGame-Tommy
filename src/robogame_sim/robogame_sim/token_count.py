@@ -10,9 +10,19 @@ of the right size is one token. A token is in the zone its centre is in.
 Colours and zones are settings, so they can be tuned on the Vision tab when
 the light changes. The counts come out as {zone: {colour: count}}, the same
 shape the Teams score calculator takes.
+
+A zone may follow an AprilTag ("tags": {zone: {"tag": id, "offset": [dx,
+dy]}}): while the tag is seen, the zone's box keeps its size and moves so
+its middle sits offset cm from the tag. Unseen, the zone stays where it
+was drawn. A colour can be set by clicking a token on the camera picture
+(hsv_at, ranges_from_hsv), and the counts told on are steadied over the
+last few frames (Smoother), so a robot driving over a token for a moment
+does not take its points away.
 """
 
 import copy
+import math
+import re
 
 try:
     import cv2
@@ -36,12 +46,20 @@ DEFAULTS = {
     # three strips across a 112 cm arena. Edited to match the real zones.
     "zones": {"1": [0, 0, 37, 112], "2": [37, 0, 75, 112],
               "3": [75, 0, 112, 112]},
+    # Zones that follow an AprilTag, {zone: {"tag", "offset"}}.
+    "tags": {},
     # A token's smallest and largest size, cm squared (a puck is about
     # 2.5 cm across, so about 5).
     "min_area": 2.0,
     "max_area": 25.0,
 }
 HUE_MAX, BYTE_MAX = 179, 255
+# A zone's name in the counts: letters, digits, spaces, _ and -.
+ZONE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _-]{0,23}$")
+MAX_TAG = 586  # the biggest AprilTag id OpenCV knows, any family
+# Clicking a token sets its colour to its hue +-HUE_PAD and at least
+# SHARE of its saturation and value (never under FLOOR).
+HUE_PAD, SHARE, FLOOR = 10, 0.55, 40
 
 
 def clean_config(asked, config):
@@ -60,8 +78,20 @@ def clean_config(asked, config):
         elif key == "zones":
             if not isinstance(value, dict):
                 raise ValueError("zones should be {zone: [x0, y0, x1, y1]}")
-            out["zones"] = {str(z): check_zone(z, box)
-                            for z, box in value.items() if str(z) in ZONES}
+            zones = {}
+            for zone, box in value.items():
+                zone = str(zone).strip()
+                if not ZONE_ID.match(zone):
+                    raise ValueError(f"zone {zone!r}: use letters, digits, "
+                                     "spaces, _ and -, up to 24")
+                zones[zone] = check_zone(zone, box)
+            out["zones"] = zones
+        elif key == "tags":
+            if not isinstance(value, dict):
+                raise ValueError("tags should be {zone: {tag, offset}}")
+            out["tags"] = {str(z): check_link(z, link)
+                           for z, link in value.items()
+                           if link is not None}
         elif key in ("min_area", "max_area"):
             try:
                 out[key] = float(value)
@@ -101,6 +131,103 @@ def check_zone(zone, box):
     if x1 <= x0 or y1 <= y0:
         raise ValueError(f"zone {zone}: x1 and y1 must be over x0 and y0")
     return [x0, y0, x1, y1]
+
+
+def check_link(zone, link):
+    """A zone's tag: {"tag": id, "offset": [dx, dy] cm from the tag to the
+    zone's middle}."""
+    if not isinstance(link, dict):
+        raise ValueError(f"zone {zone}: give its tag as {{tag, offset}}")
+    try:
+        tag = int(link["tag"])
+        dx, dy = (float(v) for v in link.get("offset", (0, 0)))
+    except (KeyError, TypeError, ValueError):
+        raise ValueError(f"zone {zone}: the tag is a whole number and the "
+                         "offset two numbers") from None
+    if not 0 <= tag <= MAX_TAG:
+        raise ValueError(f"zone {zone}: tag is 0 to {MAX_TAG}")
+    if not (math.isfinite(dx) and math.isfinite(dy)):
+        raise ValueError(f"zone {zone}: the offset is two numbers")
+    return {"tag": tag, "offset": [dx, dy]}
+
+
+def follow_tags(zones, links, seen):
+    """The zones as they are now: each linked zone whose tag is in seen
+    ({tag: (x_cm, y_cm)}) moved so its middle is at the tag plus its
+    offset. Gives (zones, {zone: tag} for those moved)."""
+    live, moved = {}, {}
+    for zone, (x0, y0, x1, y1) in zones.items():
+        link = links.get(zone)
+        if link is not None and link["tag"] in seen:
+            tx, ty = seen[link["tag"]]
+            cx, cy = tx + link["offset"][0], ty + link["offset"][1]
+            half_w, half_h = (x1 - x0) / 2, (y1 - y0) / 2
+            live[zone] = [round(cx - half_w, 2), round(cy - half_h, 2),
+                          round(cx + half_w, 2), round(cy + half_h, 2)]
+            moved[zone] = link["tag"]
+        else:
+            live[zone] = [x0, y0, x1, y1]
+    return live, moved
+
+
+def hsv_at(frame, x, y, radius=4):
+    """The hue, saturation and value (OpenCV's ranges) of the pixels round
+    (x, y) of a BGR frame: the hue's circular mean, so red either side of
+    0 averages to red, and the others' medians. None off the picture."""
+    height, width = frame.shape[:2]
+    x, y = int(round(x)), int(round(y))
+    if not (0 <= x < width and 0 <= y < height):
+        return None
+    patch = frame[max(0, y - radius):y + radius + 1,
+                  max(0, x - radius):x + radius + 1]
+    hsv = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV).reshape(-1, 3)
+    angles = hsv[:, 0].astype(float) * math.pi / 90  # 180 hues a turn
+    hue = math.atan2(float(np.sin(angles).mean()),
+                     float(np.cos(angles).mean())) * 90 / math.pi
+    return (int(round(hue)) % 180, int(np.median(hsv[:, 1])),
+            int(np.median(hsv[:, 2])))
+
+
+def ranges_from_hsv(hue, sat, val, pad=HUE_PAD):
+    """A colour's ranges round one token's hue, saturation and value."""
+    return {"hue_min": (hue - pad) % (HUE_MAX + 1),
+            "hue_max": (hue + pad) % (HUE_MAX + 1),
+            "sat_min": max(FLOOR, int(sat * SHARE)),
+            "val_min": max(FLOOR, int(val * SHARE))}
+
+
+def hues(ranges):
+    """The set of hues a colour's ranges take in."""
+    low, high = ranges["hue_min"], ranges["hue_max"]
+    if low <= high:
+        return set(range(low, high + 1))
+    return set(range(low, HUE_MAX + 1)) | set(range(0, high + 1))
+
+
+class Smoother:
+    """The counts of the last few frames, steadied: each zone and colour's
+    median. A token hidden under a robot for a frame or two still counts,
+    and a flicker of colour for a frame does not."""
+
+    def __init__(self, frames=9):
+        self.frames = max(1, int(frames))
+        self.seen = []
+
+    def add(self, counts):
+        self.seen = (self.seen + [counts])[-self.frames:]
+        keys = {(zone, colour) for c in self.seen
+                for zone, row in c.items() for colour in row}
+        out = {}
+        for zone, colour in sorted(keys):
+            values = sorted(c.get(zone, {}).get(colour, 0)
+                            for c in self.seen)
+            middle = values[len(values) // 2]
+            if middle:
+                out.setdefault(zone, {})[colour] = middle
+        return out
+
+    def clear(self):
+        self.seen = []
 
 
 def colour_mask(hsv, ranges):

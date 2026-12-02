@@ -224,9 +224,13 @@ async function load() {
   if (teamId && !team) { teamId = null; remember(null); }
   ruleset = data.ruleset || "V1";
   const v2 = ruleset === "V2";
-  $("tokens").hidden = v2;
+  // Zones: the Gamemaster sets every value, so a team gives only its name.
+  const zones = ruleset === "Zones";
+  $("tokens").hidden = v2 || zones;
   $("v2").hidden = !v2;
-  $("intro").textContent = v2
+  $("intro").textContent = zones
+    ? "Name your team. The Gamemaster sets what each token and zone is worth."
+    : v2
     ? "Name your team, give each zone a multiplier and pick your 2x and decoy tokens."
     : "Name your team and say how many points each token colour is worth.";
   const set = $("tokens");
@@ -235,15 +239,15 @@ async function load() {
     set.append(row(colour, team ? (team.points || {})[colour] ?? 0 : 0));
   }
   const picks = (team && team.picks) || null;
-  const zones = $("zones");
-  zones.querySelectorAll(".zone").forEach((line) => line.remove());
-  data.zones.forEach((zone, index) => {
+  const zoneBox = $("zones");
+  zoneBox.querySelectorAll(".zone").forEach((line) => line.remove());
+  (v2 ? data.zones : []).forEach((zone, index) => {
     const box = document.createElement("div");
     box.className = "zone";
     const title = document.createElement("span");
     title.textContent = `Zone ${zone}`;
     box.append(title);
-    zones.append(box);
+    zoneBox.append(box);
     choices(box, `zone${zone}`, data.multipliers,
             picks ? picks.zones[index] : null, "x");
   });
@@ -276,7 +280,8 @@ $("form").addEventListener("submit", async (event) => {
     const reply = await fetch(api(), {
       method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({id: teamId, name: $("name").value,
-                            ...(ruleset === "V2" ? {picks} : {points})}),
+                            ...(ruleset === "V2" ? {picks}
+                                : ruleset === "V1" ? {points} : {})}),
     });
     const data = await reply.json();
     if (!reply.ok) throw new Error(data.error || "that did not go through");
