@@ -21,9 +21,9 @@ Tracked tasks and features for the senior design capstone. Items here show up in
 
 ## Capstone: Up Next
 
-- [ ] Track robots from the overhead camera without AprilTags on them (research and prototype in the Vision tab; builds on the Scoring tab's match CSV, which already logs tagged robots' place, heading and speed in scoring.Scoring.sample: extend it, don't rebuild)
+- [ ] Track robots from the overhead camera without AprilTags on them (research and prototype in the Vision tab; builds on the Scoring tab's match CSV, which already logs tagged robots' place, heading and speed in scoring.Scoring.sample: extend it, don't rebuild) (builds on #61: extend what shipped, don't rebuild it)
 - [ ] Verify the Arch install on the Arch PC: ./install.sh (distrobox robogame box), build, pytest, Gamemaster and a headless Gazebo run; note results in README (replaces the earlier Docker item)
-- [ ] Automate scoring and data logging (2D sim already logs match data: match_sim --log; real-match logging still to do; builds on the token counter in token_count.py, which already feeds the Teams scores: extend it, don't rebuild; still to do: logging) (token value x zone multiplier; log robot position, velocity, heading, tokens per zone) using the overhead camera, token color tracking and AprilTags
+- [x] Automate scoring and data logging: done in #60 (Scoring tab: token value x zone multiplier from the camera, zones from AprilTags or drawn, points by hand, results at 0:00, a CSV per match with scores, tokens per zone and tagged robots' place, heading and speed). Robots without tags: see the tracking item
 - [x] Build a robot simulation like the arena editor: drop in CAD files (STL now; add Onshape/Inventor/STEP formats) and test a robot in sim — done in #53
 - [ ] Robot lab: export a URDF/SDF from a lab robot so it can spawn in Gazebo, and test it in the 3D sim (STL/OBJ/3MF/STEP drop-in and 2D sim done in #56; STEP still untested with real cadquery)
 - [x] Robot lab: STEP, OBJ and 3MF readers in robot_cad.READERS
