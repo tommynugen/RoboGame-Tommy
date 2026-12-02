@@ -242,7 +242,7 @@ def test_match_timer_and_score_freeze(tmp_path):
     # Configure match length to 30 seconds and start.
     store.set_timer({"duration": "0:30"})
     assert store.state()["timer"] == {
-        "duration": 30, "remaining": 30.0, "state": "ready",
+        "duration": 30, "remaining": 30.0, "state": "ready", "match": 1,
         "frozen": False, "counts_unlocked": False}
     # Cannot unlock counts before time is up.
     with pytest.raises(ValueError, match="after time is up"):
@@ -263,7 +263,7 @@ def test_match_timer_and_score_freeze(tmp_path):
     now[0] += 25.0
     state = store.state()
     assert state["timer"] == {
-        "duration": 30, "remaining": 0.0, "state": "finished",
+        "duration": 30, "remaining": 0.0, "state": "finished", "match": 1,
         "frozen": True, "counts_unlocked": False}
     assert state["teams"][0]["score"] == 8
     assert json.loads(published[-1])["timer"]["frozen"] is True
@@ -283,7 +283,7 @@ def test_match_timer_and_score_freeze(tmp_path):
     # and phone pick edits remain blocked.
     store.set_timer({"action": "unlock_counts"})
     assert store.state()["timer"] == {
-        "duration": 30, "remaining": 0.0, "state": "finished",
+        "duration": 30, "remaining": 0.0, "state": "finished", "match": 1,
         "frozen": True, "counts_unlocked": True}
     store.set_counts({"1": {"red": 3}})
     assert store.state()["teams"][0]["score"] == 12
@@ -295,7 +295,7 @@ def test_match_timer_and_score_freeze(tmp_path):
     # Re-lock final counts: further edits are refused, updated score sticks.
     store.set_timer({"action": "lock_counts"})
     assert store.state()["timer"] == {
-        "duration": 30, "remaining": 0.0, "state": "finished",
+        "duration": 30, "remaining": 0.0, "state": "finished", "match": 1,
         "frozen": True, "counts_unlocked": False}
     with pytest.raises(ValueError, match="time is up"):
         store.set_counts({"1": {"red": 1}})
@@ -304,7 +304,7 @@ def test_match_timer_and_score_freeze(tmp_path):
     # Reset unfreezes scores, restores duration, and unlocks count + phone edits.
     store.set_timer({"action": "reset"})
     assert store.state()["timer"] == {
-        "duration": 30, "remaining": 30.0, "state": "ready",
+        "duration": 30, "remaining": 30.0, "state": "ready", "match": 2,
         "frozen": False, "counts_unlocked": False}
     store.sign_up({"id": team["id"], "name": "Alpha", "picks": {
         "zones": [0, 2, -1], "decoy": "blue", "double": "red"}})

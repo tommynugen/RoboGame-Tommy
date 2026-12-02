@@ -21,7 +21,12 @@ colour sit in each zone, and each team's score is worked out from that:
     score = sum over zones and colours of count x token worth x multiplier
 
 In V1 the score is the tokens' count times the team's points per colour,
-zones aside. Scores go out on /game/teams too, with the ruleset.
+zones aside. Ruleset Zones takes its rules from the Scoring tab's match
+settings (scoring.py) instead: each token colour's value, each zone's
+multiplier, and which team (if any) a zone or a colour belongs to. A team
+there needs only its name. Under any ruleset the Gamemaster can add or
+take points from a team by hand (adjust), and those freeze with the rest
+at 0:00. Scores go out on /game/teams too, with the ruleset.
 
 Only the sign-up page and its one API are open to the network; the rest
 of the Gamemaster stays on this computer. A phone keeps its team's id,
@@ -59,13 +64,14 @@ TOKENS = ["red", "blue", "yellow"]
 MAX_TEAMS = 64
 MAX_NAME = 24  # characters
 MAX_POINTS = 100  # a token's worth, at most
-RULESETS = ("V1", "V2")
+RULESETS = ("V1", "V2", "Zones")
 V2_COLOURS = ["red", "green", "blue", "yellow"]
 MULTIPLIERS = [2, 0, -1]  # V2's zone multiplier choices, in display order
 ZONES = ["1", "2", "3"]
 DECOY, DOUBLE = -1, 2  # V2 token worths; any other colour is worth 1
 MAX_MULTIPLIER = 10  # a multiplier choice is -10 to 10
 MAX_COUNT = 99  # tokens of one colour in one zone, at most
+MAX_ADJUST = 10000  # points added or taken by hand, either way, at most
 DEFAULT_MATCH_SECONDS = 120  # 2:00 match length by default
 MIN_MATCH_SECONDS = 10
 MAX_MATCH_SECONDS = 3600
@@ -178,7 +184,7 @@ def parse_colours(given, strict=False):
         return list(V2_COLOURS)
 
 
-def parse_counts(given, colours, strict=False):
+def parse_counts(given, colours, strict=False, zones=ZONES):
     """Tokens per zone and colour, {zone: {colour: count}}, keeping only
     known zones and colours and leaving out zeros."""
     if not isinstance(given, dict):
@@ -188,7 +194,7 @@ def parse_counts(given, colours, strict=False):
     clean = {}
     for zone, row in given.items():
         zone = str(zone)
-        if zone not in ZONES or not isinstance(row, dict):
+        if zone not in zones or not isinstance(row, dict):
             continue
         for colour, count in row.items():
             if colour not in colours:
@@ -252,6 +258,13 @@ class Teams:
         self.counts_from = "manual"
         # id: {"name", "points" (V1), "picks" (V2), "updated"}
         self.teams = {}
+        # id: points added (or taken, under 0) by hand this match
+        self.adjust = {}
+        # Ruleset Zones' rules: a function giving the Scoring tab's match
+        # settings, and one giving a team's points from them, (rules,
+        # counts, team name) -> points. Set by scoring.Scoring.
+        self.rules = None
+        self.points = None
         # Match timer: configurable length, start/pause/reset, freezes scores
         # when time runs out.
         self.match_duration = DEFAULT_MATCH_SECONDS
@@ -260,6 +273,7 @@ class Teams:
         self._timer_end = None
         self._frozen_scores = None  # {team_id: score} while finished
         self._counts_unlocked = False  # referee final-count entry at 0:00
+        self._match = 1  # counts up at each reset, so a log knows a new match
         self.publish = None
         self.server = None
         self.error = None
@@ -293,6 +307,9 @@ class Teams:
                 saved.get("v2_colours", V2_COLOURS))
             self.counts = parse_counts(saved.get("counts", {}),
                                        self.all_colours())
+            self.adjust = {key: int(value) for key, value in
+                           saved.get("adjust", {}).items()
+                           if isinstance(value, (int, float))}
             self.match_duration = parse_duration(
                 saved.get("match_duration", DEFAULT_MATCH_SECONDS))
             self._timer_remaining = float(self.match_duration)
@@ -311,7 +328,8 @@ class Teams:
                            "multipliers": self.multipliers,
                            "v2_colours": self.v2_colours,
                            "match_duration": self.match_duration,
-                           "counts": self.counts, "teams": self.teams},
+                           "counts": self.counts, "teams": self.teams,
+                           "adjust": self.adjust},
                           file, indent=1)
         if self.publish is not None:
             self.publish(json.dumps(self.message()))
@@ -319,7 +337,7 @@ class Teams:
     def message(self):
         self._sync_timer()
         return {"tokens": list(self.tokens), "ruleset": self.ruleset,
-                "colours": self.colours(), "zones": list(ZONES),
+                "colours": self.colours(), "zones": self.zones(),
                 "multipliers": list(self.multipliers),
                 "counts": self.counts, "counts_from": self.counts_from,
                 "timer": self._timer_snapshot(),
@@ -327,6 +345,7 @@ class Teams:
                            "points": dict(team.get("points", {})),
                            "picks": team.get("picks"),
                            "score": self.score(team, key),
+                           "adjust": self.adjust.get(key, 0),
                            "updated": team["updated"]}
                           for key, team in
                           sorted(self.teams.items(),
@@ -348,7 +367,7 @@ class Teams:
         self._timer_state = "finished"
         self._counts_unlocked = False
         self._frozen_scores = {
-            key: self._compute_score(team)
+            key: self._compute_score(team, key)
             for key, team in self.teams.items()
         }
         return True
@@ -358,6 +377,7 @@ class Teams:
             "duration": self.match_duration,
             "remaining": round(self._timer_remaining, 2),
             "state": self._timer_state,
+            "match": self._match,
             "frozen": self._timer_state == "finished",
             "counts_unlocked": (
                 self._timer_state == "finished" and self._counts_unlocked
@@ -419,6 +439,9 @@ class Teams:
                     self._timer_end = None
                     self._frozen_scores = None
                     self._counts_unlocked = False
+                    self._match += 1
+                    self.adjust = {}
+                    self.save()
                     log_note = ("Match timer reset "
                                 f"({format_clock(self.match_duration)}).")
                     if self.publish is not None:
@@ -438,7 +461,7 @@ class Teams:
                             "counts are only locked after time is up")
                     self._counts_unlocked = False
                     self._frozen_scores = {
-                        key: self._compute_score(team)
+                        key: self._compute_score(team, key)
                         for key, team in self.teams.items()
                     }
                     log_note = "Final counts re-locked."
@@ -455,18 +478,54 @@ class Teams:
 
     # Rules and scores
 
+    def zone_rules(self):
+        """The Scoring tab's match settings, or None without them."""
+        return self.rules() if self.rules is not None else None
+
     def colours(self):
         """The token colours of the ruleset in use."""
+        if self.ruleset == "Zones":
+            rules = self.zone_rules()
+            return list(rules["colours"]) if rules else []
         return list(self.tokens if self.ruleset == "V1" else self.v2_colours)
 
+    def zones(self):
+        """The zones of the ruleset in use."""
+        if self.ruleset == "Zones":
+            rules = self.zone_rules()
+            return [zone["id"] for zone in rules["zones"]] if rules else []
+        return list(ZONES)
+
     def all_colours(self):
-        return self.tokens + [c for c in self.v2_colours
+        rules = self.zone_rules()
+        extra = list(rules["colours"]) if rules else []
+        return self.tokens + [c for c in dict.fromkeys(self.v2_colours + extra)
                               if c not in self.tokens]
 
-    def _compute_score(self, team):
-        """Live score from the tokens in the zones, by the ruleset in use;
-        None for a team with no V2 picks under V2."""
+    def all_zones(self):
+        rules = self.zone_rules()
+        extra = [zone["id"] for zone in rules["zones"]] if rules else []
+        return list(dict.fromkeys(ZONES + extra))
+
+    def _compute_score(self, team, key=None):
+        """Live score from the tokens in the zones, by the ruleset in use,
+        plus what was added by hand; None for a team with no V2 picks
+        under V2."""
+        if key is None:
+            key = next((k for k, t in self.teams.items() if t is team), None)
+        total = self._token_score(team)
+        if total is None:
+            return None
+        total += self.adjust.get(key, 0)
+        return int(total) if float(total).is_integer() else round(total, 2)
+
+    def _token_score(self, team):
         total = 0
+        if self.ruleset == "Zones":
+            rules = self.zone_rules()
+            if rules is None or self.points is None:
+                return 0
+            return self.points(rules, self.counts, team["name"])
         if self.ruleset == "V1":
             points = team.get("points", {})
             for zone in ZONES:
@@ -496,7 +555,7 @@ class Teams:
                         break
             if key in self._frozen_scores:
                 return self._frozen_scores[key]
-        return self._compute_score(team)
+        return self._compute_score(team, key)
 
     def check_picks(self, given):
         """A V2 team's picks from a phone: {"zones": [three multipliers],
@@ -570,13 +629,14 @@ class Teams:
             else:
                 blocked = False
                 self.counts = parse_counts(counts, self.all_colours(),
-                                           strict=True)
+                                           strict=True,
+                                           zones=self.all_zones())
                 if self.counts_from == "camera":
                     self.counts_from = "manual"
                     self.say("Counts typed by hand; the camera count is off")
                 if self._timer_state == "finished":
                     self._frozen_scores = {
-                        key: self._compute_score(team)
+                        key: self._compute_score(team, key)
                         for key, team in self.teams.items()
                     }
                 self.save()
@@ -607,12 +667,13 @@ class Teams:
             self._sync_timer()
             if self._timer_state == "finished" and not self._counts_unlocked:
                 return  # time is up: the camera cannot change the scores
-            clean = parse_counts(counts, self.all_colours())
+            clean = parse_counts(counts, self.all_colours(),
+                                 zones=self.all_zones())
             if clean != self.counts:
                 self.counts = clean
                 if self._timer_state == "finished":
                     self._frozen_scores = {
-                        key: self._compute_score(team)
+                        key: self._compute_score(team, key)
                         for key, team in self.teams.items()
                     }
 
@@ -660,7 +721,7 @@ class Teams:
                 picks = old.get("picks")
                 if self.ruleset == "V2":
                     picks = self.check_picks(body.get("picks"))
-                else:
+                elif self.ruleset == "V1":
                     points = self.check_points(body.get("points"))
                 for other_key, other in self.teams.items():
                     if other_key != key and \
@@ -684,7 +745,9 @@ class Teams:
             raise ValueError(
                 "time is up — team picks are locked until the match timer "
                 "is reset")
-        if self.ruleset == "V2":
+        if self.ruleset == "Zones":
+            self.say(f"Team {name} {verb}")
+        elif self.ruleset == "V2":
             self.say(f"Team {name} {verb}: zones " + ", ".join(
                 f"{m}x" for m in picks["zones"]) +
                 f"; 2x {picks['double']}, decoy {picks['decoy']}")
@@ -692,6 +755,48 @@ class Teams:
             self.say(f"Team {name} {verb}: " + ", ".join(
                 f"{colour} {value}" for colour, value in points.items()))
         return {"id": key, **team}
+
+    def add_points(self, key, delta=None, value=None):
+        """Adds delta points to a team by hand (or sets its hand-given
+        points to value). Locked once time is up, as the counts are,
+        until final counts are unlocked or the timer reset. Gives the
+        change made."""
+        with self.lock:
+            finished = self._sync_timer()
+            if key not in self.teams:
+                raise ValueError("no such team")
+            if self._timer_state == "finished" and not self._counts_unlocked:
+                if finished and self.publish is not None:
+                    self.publish(json.dumps(self.message()))
+                raise ValueError(
+                    "time is up — unlock final counts or reset the match "
+                    "timer to change scores")
+            try:
+                if value is not None:
+                    new = int(value)
+                else:
+                    new = self.adjust.get(key, 0) + int(delta)
+            except (TypeError, ValueError):
+                raise ValueError("give the points as a whole number") \
+                    from None
+            if abs(new) > MAX_ADJUST:
+                raise ValueError(f"keep points by hand to -{MAX_ADJUST} to "
+                                 f"{MAX_ADJUST}")
+            old = self.adjust.get(key, 0)
+            if new:
+                self.adjust[key] = new
+            else:
+                self.adjust.pop(key, None)
+            if self._timer_state == "finished":
+                self._frozen_scores = {
+                    k: self._compute_score(team, k)
+                    for k, team in self.teams.items()}
+            self.save()
+            name = self.teams[key]["name"]
+        change = new - old
+        if change:
+            self.say(f"{name}: {change:+d} by hand (now {new:+d} in all)")
+        return change
 
     def check_points(self, given):
         """A V1 team's points per token colour."""
@@ -741,6 +846,7 @@ class Teams:
             team = self.teams.pop(key, None)
             if team is None:
                 raise ValueError("no such team")
+            self.adjust.pop(key, None)
             if self._frozen_scores is not None:
                 self._frozen_scores.pop(key, None)
             self.save()
@@ -749,6 +855,7 @@ class Teams:
     def clear(self):
         with self.lock:
             self.teams.clear()
+            self.adjust.clear()
             if self._frozen_scores is not None:
                 self._frozen_scores.clear()
             self.save()
@@ -838,12 +945,13 @@ class Teams:
                      "ruleset": self.ruleset, "rulesets": list(RULESETS),
                      "multipliers": list(self.multipliers),
                      "v2_colours": list(self.v2_colours),
-                     "colours": self.colours(), "zones": list(ZONES),
+                     "colours": self.colours(), "zones": self.zones(),
                      "counts": self.counts, "max_count": MAX_COUNT,
                      "counts_from": self.counts_from,
                      "timer": self._timer_snapshot(),
                      "teams": [{"id": key, **team,
-                                "score": self.score(team, key)}
+                                "score": self.score(team, key),
+                                "adjust": self.adjust.get(key, 0)}
                                for key, team in
                                sorted(self.teams.items(),
                                       key=lambda kv: kv[1]["updated"])],
@@ -876,6 +984,11 @@ class Teams:
                 return 200, self.state()
             if path == "/api/teams/timer":
                 self.set_timer(read_body())
+                return 200, self.state()
+            if path == "/api/teams/adjust":
+                body = read_body()
+                self.add_points(body.get("id"), body.get("delta"),
+                                body.get("value"))
                 return 200, self.state()
             if path == "/api/teams/remove":
                 self.remove(read_body().get("id"))
@@ -959,7 +1072,7 @@ def signup_handler(teams):
                         "tokens": list(teams.tokens),
                         "ruleset": teams.ruleset,
                         "colours": teams.colours(),
-                        "zones": list(ZONES),
+                        "zones": teams.zones(),
                         "multipliers": list(teams.multipliers),
                         "max_points": MAX_POINTS, "max_name": MAX_NAME,
                         "team": {"id": key, **team} if team else None})

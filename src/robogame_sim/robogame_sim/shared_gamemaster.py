@@ -27,6 +27,9 @@ FILE_NAME = "robogame-gamemaster.html"
 PAGES = {
     "setup": ("setup.html", "The setup steps check and build things on the "
               "arena computer: ROS, the camera, the bridge and robots."),
+    "scoring": ("scoring.html", "Scoring reads the arena camera and keeps "
+                "the match timer and scores in the Gamemaster app on the "
+                "arena computer."),
     "editor": (None, None),
     "console": ("robot_console.html", "The robot console drives robots "
                 "through ROS, the BLE bridge and the game controllers "

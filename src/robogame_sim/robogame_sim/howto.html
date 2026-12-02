@@ -162,6 +162,8 @@
           <span class="pill hidden" id="active-v1">Active</span></button>
         <button id="btn-v2" aria-pressed="true">V2: Zone multipliers
           <span class="pill hidden" id="active-v2">Active</span></button>
+        <button id="btn-zones" aria-pressed="false">Zones: Today's rules
+          <span class="pill hidden" id="active-zones">Active</span></button>
       </div>
       <button class="primary" id="big-btn">Big screen</button>
     </div>
@@ -206,6 +208,20 @@
         <strong>+8</strong>. 1 blue (Decoy, −1) in a −1× zone = 1 × (−1) × (−1)
         = <strong>+1</strong>. Total = <strong>9 pts</strong>.
       </div>
+    </section>
+
+    <section id="rules-zones" class="hidden">
+      <h2><span class="num">2</span>How tokens score (Zones)</h2>
+      <div class="formula">Score = token value × zone multiplier</div>
+      <ul>
+        <li><strong>Token values:</strong>
+          <span class="dots" id="zones-values"></span></li>
+        <li><strong>Zones:</strong>
+          <span class="dots" id="zones-mults"></span></li>
+        <li>The camera counts the tokens in each zone live. A zone with a team
+          named scores only for that team; the referee can add or take points
+          by hand.</li>
+      </ul>
     </section>
 
     <section id="rules-v1" class="hidden">
@@ -281,17 +297,38 @@ function renderDots(el, colours) {
 }
 
 function showRuleset(rs) {
-  const v2 = rs === "V2";
-  $("rules-v1").classList.toggle("hidden", v2);
-  $("rules-v2").classList.toggle("hidden", !v2);
-  $("btn-v1").setAttribute("aria-pressed", String(!v2));
-  $("btn-v2").setAttribute("aria-pressed", String(v2));
+  for (const [name, id] of [["V1", "v1"], ["V2", "v2"], ["Zones", "zones"]]) {
+    $(`rules-${id}`).classList.toggle("hidden", rs !== name);
+    $(`btn-${id}`).setAttribute("aria-pressed", String(rs === name));
+  }
+}
+
+// The Scoring tab's match settings, for the Zones guide.
+function paintZones(config) {
+  $("zones-values").replaceChildren(...Object.entries(config.colours).map(
+    ([name, c]) => {
+      const chip = document.createElement("span");
+      chip.className = "chip-c";
+      const dot = document.createElement("i");
+      dot.className = "dot";
+      dot.style.background = name;
+      chip.append(dot, `${name} ${c.value}`);
+      return chip;
+    }));
+  $("zones-mults").replaceChildren(...config.zones.map((zone) => {
+    const chip = document.createElement("span");
+    chip.className = "chip-c";
+    chip.textContent = `${zone.name} ×${zone.multiplier}` +
+      (zone.team ? ` (${zone.team})` : "");
+    return chip;
+  }));
 }
 
 function paint(state) {
   activeRuleset = state.ruleset || "V1";
   $("active-v1").classList.toggle("hidden", activeRuleset !== "V1");
   $("active-v2").classList.toggle("hidden", activeRuleset !== "V2");
+  $("active-zones").classList.toggle("hidden", activeRuleset !== "Zones");
   showRuleset(selected || activeRuleset);
 
   const dur = state.timer ? state.timer.duration : 120;
@@ -309,6 +346,8 @@ async function poll() {
   try {
     const reply = await fetch("/api/teams", { cache: "no-store" });
     if (reply.ok) paint(await reply.json());
+    const match = await fetch("/api/scoring", { cache: "no-store" });
+    if (match.ok) paintZones((await match.json()).config);
   } catch (error) { /* standalone / offline fallback already painted */ }
   setTimeout(poll, 3000);
 }
@@ -325,6 +364,7 @@ function setBig(on) {
 
 $("btn-v1").addEventListener("click", () => { selected = "V1"; showRuleset("V1"); });
 $("btn-v2").addEventListener("click", () => { selected = "V2"; showRuleset("V2"); });
+$("btn-zones").addEventListener("click", () => { selected = "Zones"; showRuleset("Zones"); });
 $("big-btn").addEventListener("click", () => {
   setBig(!document.body.classList.contains("big"));
 });

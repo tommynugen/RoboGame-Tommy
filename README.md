@@ -472,9 +472,9 @@ failed run. The Logs tab shows in red how many
 errors came since it was last looked at, and a new error pops up in the
 bottom corner for 15 s while another tab shows, with Show to open Logs.
 If the app stops answering, a red bar says how to start it again, and
-the page reconnects by itself. Alt+1 to Alt+9 switch tabs, in the
-order Setup, Arena editor, Robot console, Vision, Chase, Logs, Upkeep,
-Teams, Gazebo, and opening http://localhost:8766 with no tab named opens the one shown
+the page reconnects by itself. Alt+1 to Alt+9 and Alt+0 switch tabs, in
+the order Setup, Scoring, Arena editor, Robot console, Vision, Chase,
+Logs, Upkeep, Teams, Gazebo, and opening http://localhost:8766 with no tab named opens the one shown
 last (Setup the first time). Once the arena camera is on, a Camera chip
 says whether it sees the four corner tags; it opens the Vision tab. Each
 tab's page title is its tab's name.
@@ -571,6 +571,116 @@ Checked 2026-11-04: tests (`test_setup.py`) and the tab in Chromium
 the bridge, Map mapped tag 7 to robot 1, Start camera showed OpenCV's
 error on its card, and Alt+4 opened Vision. Not yet run with ROS, a
 camera, the bridge or controllers.
+
+## The app's Scoring tab: running a match
+
+The **Scoring** tab (`#scoring`, Alt+2) is game day on one screen. It
+uses the Teams tab's match timer and scores and the Vision tab's camera
+and token count; it adds the match settings, zones on the camera
+picture, points by hand, the results at the buzzer, a CSV for each
+match, a self-test and a tag sheet. Nothing on it needs the internet.
+
+To run a match:
+
+1. Plug the USB webcam into the computer running the app, aimed down at
+   the arena with the four corner tags (1 to 4) in view.
+2. Press **Get ready**. It turns the camera on (Camera: Auto picks a USB
+   camera over a laptop's own; pick another in the list if the picture
+   is wrong), counts tokens from it, feeds the counts to the scores and
+   sets the Teams tab's ruleset to **Zones**.
+3. Press **Self-test**. Each line says OK, Check or Problem and what to
+   do: camera on and fast enough, corner and zone tags seen, tokens of
+   each colour seen (and no colour seeing hundreds of spots), teams
+   signed up, timer, and the CSV folder writable.
+4. Add teams by name, or let them sign up from phones (the Teams tab's
+   QR code; teams only give a name under Zones).
+5. **Start**. Scores follow the camera live. **+1 / +5 / −1 / −5** add or
+   take points by hand for a team, shown as "+N by hand".
+6. At 0:00 the scores freeze and **Final results** show: teams by
+   score, with the tokens in each zone at the buzzer. **Fix scores**
+   unlocks them (the clock stays at 0:00) to change points by hand or
+   counts, then **Lock scores**. **New match** (or Reset) starts the
+   next one; points by hand go back to 0. **Big screen** shows only the
+   clock and scores, full screen, for the room.
+
+**Match settings** are kept in `~/.local/share/robogame_sim/match.json`
+and apply at once, so the game's rules change with no code edits:
+
+- Match length (`mm:ss` or seconds; also sets the Teams tab's timer).
+- Each token colour's **value** and, optionally, the **team** it
+  belongs to; **Calibrate** then a click on one token sets the colour's
+  range from that token (hue ±10, at least 55% of its saturation and
+  value). **Add colour** for a new one.
+- Each zone's name, kind (zone or base, a label), **multiplier**,
+  **tag** and **team**. A zone's points go to its team, or to every team
+  for Everyone. **Draw**, then drag out the zone on the camera picture;
+  drag a zone to move it. A zone with a tag follows it while the camera
+  sees it, keeping where it was drawn from the tag; with its tag unseen
+  it stays as drawn (a dashed outline means it is following its tag).
+  Zones that overlap count a token for the one higher in the list.
+- More settings: token size, how many frames the counts are steadied
+  over (each zone and colour's median, 9 frames by default, so a robot
+  passing over a token does not take its points away), how often a CSV
+  row is written, and the printed tag size.
+
+The score under ruleset Zones is, for each team,
+
+    sum over zones and colours of count x value x multiplier
+
+over the zones and colours that are that team's or Everyone's, plus its
+points by hand. With the corner tags unseen, the whole picture is taken
+as the arena (zones still work once drawn); a corner tag hidden for a
+moment keeps the arena's last place.
+
+Each match writes `~/.local/share/robogame_sim/matches/match-DATE-TIME.csv`
+from Start: a row each second (and at start, pause, resume, the buzzer
+and reset) with the time left, each team's score and points by hand,
+each zone's count of each colour and its points, and each robot tag's
+place, heading and speed when robots carry tags. The tab lists the last
+30 to download.
+
+**Tag sheet** opens a printable page of AprilTags (25h9, as the camera
+looks for): the four corner tags and each zone's and base's tag, labelled,
+at a set size (8 cm by default; print at 100%). The default zones use
+tags 10, 11 and 12 and the bases 20 and 21; change them on the tab to
+match the tags on the arena.
+
+The default values (red 3, blue 2, yellow 1, green 1; zones x1, x2, x3,
+bases x1) are placeholders until the game's rules are set on the tab.
+API: `GET /api/scoring`, POST `/api/scoring/settings` (any of
+`match_seconds`, `camera`, `colours`, `zones`, `min_area`, `max_area`,
+`smooth_frames`, `log_seconds`, `tag_cm`), `/api/scoring/zone`,
+`/api/scoring/zone/remove`, `/api/scoring/zone/draw` and `/zone/move`
+(px on the picture), `/api/scoring/colour`, `/api/scoring/colour/remove`,
+`/api/scoring/calibrate` (`{"colour", "x", "y"}` px), `/api/scoring/ready`,
+`/api/scoring/team`, `/api/scoring/test`; `/api/teams/adjust`
+(`{"id", "delta"}`) for points by hand; `GET /scoring/tags?cm=8` and
+`/api/scoring/logs/NAME.csv`.
+
+Checked 2026-12-02: tests (`test_scoring.py`: settings checked, saved and
+read back; count x value x multiplier by owner; points by hand freezing
+at 0:00, refused after it, fixable when unlocked, cleared on reset; a
+made-up 1000 px camera picture with corner tags, a zone tag and tokens
+giving the expected scores (Alpha 6, Bravo 10) through the real tag and
+token pipeline; calibrating a new colour by a click, drawing and moving
+zones, a zone following its tag; the whole picture as the arena; the
+CSV's rows and columns over a match with a pause, a late team and a
+reset; the self-test on the test camera; the tag sheet; the routes over
+HTTP), and the whole suite (351 passed with OpenCV, 329 without).
+Clicked through in headless Chromium on the app (no ROS, test camera):
+Get ready, add two teams, draw two zones and drag a third on the picture,
+calibrate red by clicking a token, red to 5 and the match to 0:12,
+Start, +5 and −1 by hand, the buzzer freezing the scores (24 and 19) and
+refusing +5, the results screen, the 13-row CSV, the self-test, Big
+screen, the tag sheet (all 9 tags found again by the detector in a
+screenshot of it) and Reset; and How to play under Zones, showing the
+live values and multipliers. Not yet run on the real arena, its USB
+webcam, its printed tags or its pucks.
+
+Fixed the same day: the Vision tab counted tokens on the picture after
+drawing its tag marks on it, so a zone over a corner tag counted the red
+dot and label as red tokens; it now counts on the picture as it came. The
+test camera's tokens now all sit inside its arena.
 
 ## The app's Logs tab
 
@@ -672,6 +782,13 @@ worth 1. Under Rules, Multiplier choices and Token colours set these;
 the phones show the multipliers in the order typed, so "-1x, 0x, 2x"
 puts -1x first. A team keeps its V1 points and its V2 picks when the
 ruleset changes; picks whose colour is taken away are cleared.
+
+Ruleset **Zones** takes every value from the Scoring tab's match settings
+instead (token value x zone multiplier, zones and colours owned by a team
+or by everyone), so a phone gives only the team's name. Under any ruleset
+points can be added or taken by hand per team (POST `/api/teams/adjust`,
+the Scoring tab's + and − buttons); they freeze with the scores at 0:00
+and go back to 0 on Reset.
 
 The Score calculator has a box for each zone and token colour: type how
 many tokens of each colour sit in each zone (0 to 99) and every team's
@@ -793,9 +910,10 @@ freezes too at 0:00: new camera counts are ignored until you unlock final
 counts (then the camera feeds the score again) or reset the timer. Control it via POST `/api/teams/timer` (`{"action": "start" |
 "pause" | "reset" | "unlock_counts" | "lock_counts", "duration": ...}`).
 
-The **How to play** tab (`#howto`, `Alt+0`, also linked from the Teams
-tab's Rules card) gives short, visitor-friendly instructions for both V1
-and V2 rulesets: the goal, PS4/PS5 robot controls, how tokens score
+The **How to play** tab (`#howto`, also linked from the Teams
+tab's Rules card) gives short, visitor-friendly instructions for the V1,
+V2 and Zones rulesets (Zones shows the Scoring tab's live token values and
+zone multipliers): the goal, PS4/PS5 robot controls, how tokens score
 (`token value x zone multiplier` in V2, points per colour in V1), and
 the live match length from the Teams tab. Its **Big screen** button
 expands the guide for a projector or TV (`Esc` to exit).
@@ -898,7 +1016,8 @@ saturation and value range (red wraps round hue 0); blobs of token size
 (2 to 25 cm squared by default) are counted in the zone rectangle their
 centre is in. Zones are `[x0, y0, x1, y1]` in cm from the arena's top left
 corner, three strips by default. Colours, zones and sizes are edited on the
-card and apply at once; they are kept only until the app closes. White rings
+card and apply at once, and are saved with the Scoring tab's match settings
+(`match.json`), which hand them back at the next start. White rings
 and per-zone totals are drawn on the live picture, a red ring is a token
 outside every zone, and the card lists the counts. If a corner tag is hidden
 for a moment the arena's last place is used.
@@ -1804,7 +1923,9 @@ cd src/robogame_sim && PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest test
 ```
 
 With ROS sourced, its pytest plugins stop pytest finding the tests, hence
-`PYTEST_DISABLE_PLUGIN_AUTOLOAD`. These check the firmware maths against
+`PYTEST_DISABLE_PLUGIN_AUTOLOAD`. `python3 -m pytest` from the repo's top
+folder runs the same tests (`pytest.ini`). Tests that need OpenCV skip
+without it. These check the firmware maths against
 motors.cpp and arm.cpp, the racing controls and steering wheel maths, that
 the robot model is valid XML, the chase and path planning, the chase
 against moving targets in `chase_sim` (`test_chase_dynamic.py`), the
