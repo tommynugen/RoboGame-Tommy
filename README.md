@@ -522,7 +522,8 @@ output). If that brought a new commit, the app stops as Quit does and
 starts again in the same process (`exec`, with the same options) on the
 tab that was showing. The window stays open and the page reloads once
 the new app answers (`/api/app` gives a new `boot` time). With nothing
-new the button says "Up to date" and nothing stops; if the pull or
+new, and the app already on the code it has on disk (see stale, below),
+the button says "Up to date" and nothing stops; if the pull or
 build fails it says "Update failed" and opens the Upkeep tab. A copy
 that is not a git checkout (the Windows install) is told to run the
 installer again. The pull stops if a file it changes has local edits.
@@ -536,6 +537,57 @@ Gamemaster run from a clone one commit behind: Update pulled it and the
 app came back in the same process on the 2D sim tab about 5 s later, and
 a second Update said up to date. The kept window was not tried on a
 desktop.
+
+An app left running while its code changes on disk (the installer run
+again, Upkeep's update job, or a `git pull` by hand) is out of date in a
+way that shows as "not found": each page is read from disk when it is
+asked for, but the Python behind it only when the app starts, so the new
+pages ask the old app for routes it does not have. So the app keeps a
+stamp of its Python files (name, size, change time) from when it started,
+and `/api/app` says `"stale": true` once they differ. Then:
+
+- the page shows a yellow bar, "This app was updated while it was
+  running", with Restart now (POST `/api/restart` `{"tab": NAME}`: starts
+  again as Update does, with no pull). An app from before this has no
+  `stale` at all, which the page also counts as stale; it has no
+  `/api/restart`, so the button quits it and says to open it again;
+- Update also starts again when the pull finds nothing new but the code
+  on disk is newer than the app's;
+- starting the app while a stale one holds port 8766 asks that one to
+  quit (`/api/quit`) and takes the port, where before it opened a window
+  on the old one. The app menu's `gamemaster.sh` only reuses a running
+  app that says `"stale": false`;
+- `install.sh` stops a running Gamemaster that is not up to date before
+  it finishes, so the one it opens is the new version.
+
+Checked 2026-12-02 (Tommy's "lots of buttons and the Scoring tab say not
+found" after the one-command install on 26.04): a fresh `ubuntu:26.04`
+container ran the guide's `curl ... | bash` line, and a headless
+Chromium click-through of every tab plus the Scoring steps (Get ready,
+Self-test, draw a zone, Calibrate, a 10 s match to the buzzer, the CSV,
+the tag sheet, as in the 2026-12-02 game-day check above) got no 404s.
+The 404s came only with an older Gamemaster still running: started from
+the commit before the Scoring tab (#59), then the same curl line run
+again, the app menu's launcher opened the old app, whose new pages
+showed a Scoring tab that answered 404 (`/scoring`, and `/api/scoring`
+from three other tabs). Its Update button then said "Up to date", as
+the installer had already pulled. With this change, in the same
+container: the installer stopped the old app, the launcher started the
+new one and the click-through passed with no 404s; and from the broken
+state again, Update (git pull, colcon build) brought it to this version
+and `/scoring` answered 200. Also on this computer without ROS: the page's
+yellow bar on an old app, Restart quitting it, Restart on a stale new
+app starting it again, and a new app taking port 8766 from an old one.
+Tests in `test_upkeep.py`. The same on a fresh `ubuntu:24.04` container
+(Jazzy): the curl line finished, an old app gave the same 404, Update
+fixed it, and after the fixed installer the click-through passed with no
+404s. A first try there found a race, now fixed: the launcher started
+while the old app was still stopping (port held, not answering), took
+it for a running app and left nothing open. The installer now waits
+for the old app to go, and the app waits up to 5 s for a port held by
+one that does not answer. Both systems then passed with the launcher
+started straight after the installer. Not checked: a real desktop
+window, a real webcam.
 
 The Gamemaster opens in a window of its own, with no browser tabs or
 address bar (`app_window.py`): a pywebview window if pywebview is

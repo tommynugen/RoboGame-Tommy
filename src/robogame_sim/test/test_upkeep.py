@@ -251,6 +251,120 @@ def test_update_route_and_boot(checkout):
         server.server_close()
 
 
+# A running app whose code changed on disk (the installer or Upkeep pulled
+# under it): its pages are new, its routes old, so they get 404s.
+
+def test_code_stamp_sees_a_changed_file(tmp_path, monkeypatch):
+    (tmp_path / "a.py").write_text("one\n")
+    (tmp_path / "page.html").write_text("<p>")
+    before = gamemaster.code_stamp(str(tmp_path))
+    (tmp_path / "page.html").write_text("<p>new")  # pages are read live
+    assert gamemaster.code_stamp(str(tmp_path)) == before
+    (tmp_path / "a.py").write_text("one and two\n")
+    assert gamemaster.code_stamp(str(tmp_path)) != before
+    # /api/app says so.
+    assert gamemaster.status(None, None, app_log.LogBook())["stale"] is False
+    monkeypatch.setattr(gamemaster, "CODE", before)
+    assert gamemaster.status(None, None, app_log.LogBook())["stale"] is True
+
+
+def test_updater_restarts_when_the_code_on_disk_is_newer(checkout):
+    # The pull finds nothing new, but the installer already pulled under
+    # the running app: it starts again all the same.
+    root, jobs = checkout
+    restarts = []
+    updater = gamemaster.Updater(jobs, app_log.LogBook(), restarts.append,
+                                 changed=lambda: True)
+    updater.post("/api/update", lambda: {"tab": "scoring"})
+    assert finished(updater)["state"] == "restarting"
+    assert restarts == ["scoring"]
+
+
+def test_restart_route(checkout):
+    root, jobs = checkout
+    restarts = []
+    updater = gamemaster.Updater(jobs, app_log.LogBook(), restarts.append)
+    code, body = updater.post("/api/restart", lambda: {"tab": "scoring"})
+    assert code == 200 and body["state"] == "restarting"
+    for _ in range(40):
+        if restarts:
+            break
+        time.sleep(0.05)
+    assert restarts == ["scoring"]
+    assert updater.post("/api/restart", lambda: {})[0] == 400
+
+
+def old_app(stale):
+    """A stand-in Gamemaster on a free port: its /api/app has stale, or
+    none if stale is None (from before it said), and POST /api/quit stops
+    it."""
+    from http.server import BaseHTTPRequestHandler
+
+    class Old(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            app = {"boot": 1.0} if stale is None else \
+                {"boot": 1.0, "stale": stale}
+            data = json.dumps(app).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_POST(self):
+            self.send_response(200)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            threading.Thread(target=self.server.shutdown).start()
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Old)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server, thread
+
+
+@pytest.mark.parametrize("stale", [None, True])
+def test_an_older_app_on_the_port_is_replaced(stale):
+    old, thread = old_app(stale)
+    port = old.server_port
+
+    def close_when_stopped():
+        thread.join()
+        old.server_close()
+    threading.Thread(target=close_when_stopped, daemon=True).start()
+    new = gamemaster.replace_stale(port, wait=5)
+    assert new is not None and new.server_port == port
+    new.server_close()
+
+
+def test_an_app_still_stopping_is_waited_for():
+    # The installer asked it to quit: the port is held, nothing answers,
+    # and a moment later it is free.
+    import socket
+    held = socket.socket()
+    held.bind(("127.0.0.1", 0))
+    held.listen()
+    port = held.getsockname()[1]
+    threading.Timer(1.0, held.close).start()
+    new = gamemaster.replace_stale(port, wait=5)
+    assert new is not None and new.server_port == port
+    new.server_close()
+
+
+def test_a_current_app_on_the_port_is_kept():
+    old, thread = old_app(False)
+    try:
+        assert gamemaster.replace_stale(old.server_port, wait=1) is None
+        assert thread.is_alive()
+    finally:
+        old.shutdown()
+        old.server_close()
+    # Nothing that answers like the app: left alone too.
+    assert gamemaster.running_app(1, timeout=0.5) is None
+
+
 def test_kept_window_is_waited_for_by_pid():
     # After exec the window is still this process's child, known by pid.
     import subprocess

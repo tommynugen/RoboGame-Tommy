@@ -7,3 +7,4 @@ src/arena_perception/
 .claude/*
 !.claude/settings.json
 .venv/
+*.whl

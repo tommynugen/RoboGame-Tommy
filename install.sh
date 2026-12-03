@@ -366,6 +366,22 @@ if [ "$(id -u)" != 0 ] && [ -n "${USER:-}" ] && ! id -nG | grep -qw video; then
         && warn "Added you to the video group (webcam access). Log out and in again if the camera is not found." || true
 fi
 
+# A Gamemaster still running from before this update reads the new pages
+# from disk but answers them with its old code: "not found" on new buttons
+# and tabs. Stop it, so the one opened next is the new version.
+app="$(curl -s -m 2 http://localhost:8766/api/app 2>/dev/null || true)"
+case "$app" in
+    *'"stale": false'*) ;;
+    *'"boot"'*)
+        curl -s -m 5 -X POST -d '{}' http://localhost:8766/api/quit >/dev/null 2>&1 || true
+        # It takes a few seconds to stop its parts; wait until it is gone.
+        for _ in $(seq 1 30); do
+            curl -s -o /dev/null -m 1 http://localhost:8766/ || break
+            sleep 0.5
+        done
+        warn "Stopped the Gamemaster that was running (an older version). Open it again from the app menu." ;;
+esac
+
 # -- app menu ----------------------------------------------------------------
 if [ "$menu" = 1 ]; then
     step "App menu"
