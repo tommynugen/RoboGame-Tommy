@@ -18,7 +18,8 @@ Where the tags come from:
   publishes on /arena/tags, with no picture, since that node only shows
   its frames in its own window.
 - "test" as the source draws a made-up arena with a robot tag going round,
-  to try the tab with no camera.
+  to try the tab with no camera; "test-notags" draws it with no tags at
+  all, a little skewed, to try setting the arena up by hand.
 
 Needs OpenCV with its aruco module (python3-opencv on Ubuntu). Without it
 the tab says so, and still shows /arena/tags.
@@ -115,6 +116,12 @@ def corner_points(centres, push):
     signs = {1: (1, 1), 2: (1, -1), 3: (-1, -1), 4: (-1, 1)}
     return [(centres[tag][0] + signs[tag][0] * push,
              centres[tag][1] + signs[tag][1] * push) for tag in CORNER_TAGS]
+
+
+def hand_points(shares, width, height):
+    """Corners placed by hand, kept as shares of the picture's width and
+    height (so a new resolution keeps them), in px."""
+    return [(u * width, v * height) for u, v in shares]
 
 
 def arena_matrix(corners, side):
@@ -229,10 +236,13 @@ TEST_TOKENS = [((0.15, 0.2), (0, 0, 220)), ((0.2, 0.7), (0, 0, 220)),
 
 class TestCamera:
     """A made-up arena seen from above: the four corner tags and robot tag
-    5 going round the middle, for trying the tab with no camera."""
+    5 going round the middle, for trying the tab with no camera. With
+    tags=False, no tags: a dark board seen a little from the side, its
+    corners to be clicked by hand."""
 
-    def __init__(self, width, height):
+    def __init__(self, width, height, tags=True):
         self.width, self.height = width, height
+        self.with_tags = tags
         self.start = time.monotonic()
         dictionary = cv2.aruco.getPredefinedDictionary(
             cv2.aruco.DICT_APRILTAG_25h9)
@@ -246,6 +256,8 @@ class TestCamera:
         return True
 
     def read(self):
+        if not self.with_tags:
+            return self.read_plain()
         frame = np.full((self.height, self.width, 3), 200, np.uint8)
         margin = self.size
         right = self.width - margin - self.size
@@ -273,6 +285,31 @@ class TestCamera:
         for (u, v), colour in TEST_TOKENS:
             centre = (int(margin + u * across), int(margin + v * down))
             cv2.circle(frame, centre, max(4, self.size // 5), colour, -1)
+        time.sleep(1 / 30)
+        return True, frame
+
+    def plain_corners(self):
+        """The board's corners 1 to 4 in px (bottom right, top right, top
+        left, bottom left), skewed as from a camera off to one side."""
+        w, h = self.width, self.height
+        return [(0.84 * w, 0.92 * h), (0.76 * w, 0.1 * h),
+                (0.22 * w, 0.08 * h), (0.12 * w, 0.9 * h)]
+
+    def read_plain(self):
+        frame = np.full((self.height, self.width, 3), 200, np.uint8)
+        corners = self.plain_corners()
+        cv2.fillPoly(frame, [np.array(corners, np.int32)], (70, 70, 70))
+        side = 112.0
+        back = cv2.getPerspectiveTransform(
+            np.float32([[side, side], [side, 0], [0, 0], [0, side]]),
+            np.float32(corners))
+        for (u, v), colour in TEST_TOKENS:
+            centre = cv2.perspectiveTransform(
+                np.float32([[[u * side, v * side]]]), back)[0][0]
+            # About 2.5 cm across, as a puck.
+            cv2.circle(frame, (int(centre[0]), int(centre[1])),
+                       max(4, int(min(self.width, self.height) * 0.0095)),
+                       colour, -1)
         time.sleep(1 / 30)
         return True, frame
 
@@ -320,8 +357,9 @@ def open_camera(settings):
     """A cv2.VideoCapture (or TestCamera) for the source, or raises
     RuntimeError saying why not."""
     source = settings["source"]
-    if source == "test":
-        return TestCamera(settings["width"], settings["height"])
+    if source in ("test", "test-notags"):
+        return TestCamera(settings["width"], settings["height"],
+                          tags=source == "test")
     if source.isdigit():
         camera = cv2.VideoCapture(int(source), getattr(cv2, "CAP_V4L2", 0))
     else:
@@ -365,10 +403,12 @@ class Vision:
         self.token_counts = {}
         self.token_found = []
         self.matrix = None  # the last px to cm matrix, kept if a tag is hidden
+        self.tag_corners = None  # the corner tags' arena corners now, px
         self.on_counts = None
-        # The px to cm matrix in use and where it came from: "tags" (the
-        # corner tags now), "last seen" (a corner tag hidden) or "whole
-        # picture" (none seen yet: the picture's edges are the arena's).
+        # The px to cm matrix in use and where it came from: "by hand"
+        # (corners placed on the picture), "tags" (the corner tags now),
+        # "last seen" (a corner tag hidden) or "whole picture" (none seen
+        # yet: the picture's edges are the arena's).
         self.view_matrix = None
         self.arena_from = None
         self.frame_size = None  # [width, height] px
@@ -378,6 +418,14 @@ class Vision:
         self.following = {}  # zone: the tag it follows, while seen
         self.smoother = token_count.Smoother()
         self.steady = {}  # the counts told on, steadied
+        # The arena's corners 1 to 4 placed by hand on the picture, as
+        # shares of its width and height, or None. They win over the
+        # corner tags.
+        self.hand_corners = None
+        # The picture with nothing drawn on it, made only while a page
+        # shows it (the Scoring tab draws its own marks).
+        self.clean_jpeg = None
+        self.clean_viewers = 0
         # Told the token settings when they change here (for saving).
         self.on_tokens = None
 
@@ -474,11 +522,16 @@ class Vision:
         # Tokens are counted on the picture as it came, not on the tag
         # marks drawn over it (red dots and labels would count as red).
         self.raw = frame.copy()
-        draw(frame, tags, corners, settings)
+        quality = [cv2.IMWRITE_JPEG_QUALITY, settings["jpeg_quality"]]
+        clean = cv2.imencode(".jpg", self.raw, quality)[1].tobytes() \
+            if self.clean_viewers > 0 else None
+        hand = self.hand_corners
+        height, width = frame.shape[:2]
+        draw(frame, tags, hand_points(hand, width, height) if hand
+             else corners, settings)
         counts, found = self.count_tokens(frame, corners, settings, tags,
                                           clean=self.raw)
-        ok, jpeg = cv2.imencode(
-            ".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, settings["jpeg_quality"]])
+        ok, jpeg = cv2.imencode(".jpg", frame, quality)
         if self.publish is not None:
             self.publish(tags)
         with self.new_frame:
@@ -488,6 +541,7 @@ class Vision:
             self.tags_from = "camera"
             if ok:
                 self.jpeg = jpeg.tobytes()
+                self.clean_jpeg = clean
                 self.frame_number += 1
             self.new_frame.notify_all()
 
@@ -497,16 +551,22 @@ class Vision:
         frame's (counts, found). The arena's last place is used when a
         corner tag is hidden for a moment (a robot or a hand over it),
         and the whole picture until the corner tags are first seen.
-        Zones linked to a tag in tags move with it. clean is the
-        picture to count on, when frame has marks drawn on it."""
+        Corners placed by hand win over all of these. Zones linked to a
+        tag in tags move with it. clean is the picture to count on, when
+        frame has marks drawn on it."""
         side = settings["arena_cm"]
         height, width = frame.shape[:2]
         self.frame_size = [width, height]
         if corners:
             self.matrix = arena_matrix(corners, side)
+        self.tag_corners = corners
         matrix, self.arena_from = self.matrix, \
             "tags" if corners else "last seen"
-        if matrix is None:
+        hand = self.hand_corners
+        if hand:
+            matrix = arena_matrix(hand_points(hand, width, height), side)
+            self.arena_from = "by hand"
+        elif matrix is None:
             matrix = arena_matrix(
                 [(width, height), (width, 0), (0, 0), (0, height)], side)
             self.arena_from = "whole picture"
@@ -541,16 +601,17 @@ class Vision:
             raise ValueError("that is off the picture")
         return found
 
-    def wait_frame(self, after, timeout=2.0):
+    def wait_frame(self, after, timeout=2.0, clean=False):
         """The next JPEG after frame number after: (number, jpeg), or
-        (after, None) when none came."""
+        (after, None) when none came. clean: the picture with nothing
+        drawn on it."""
         with self.new_frame:
             self.new_frame.wait_for(
                 lambda: self.frame_number != after or not self.running.is_set(),
                 timeout)
             if self.frame_number == after:
                 return after, None
-            return self.frame_number, self.jpeg
+            return self.frame_number, self.clean_jpeg if clean else self.jpeg
 
     # The page
 
@@ -623,12 +684,15 @@ class Vision:
         cameras = list_cameras() if not self.running.is_set() or \
             os.path.isdir("/sys/class/video4linux") else []
         source = self.settings["source"]
-        if source != "test" and all(c["source"] != source for c in cameras):
+        if not source.startswith("test") and \
+                all(c["source"] != source for c in cameras):
             name = f"Camera {source}, not found" if source.isdigit() \
                 else source
             cameras.append({"source": source, "name": name})
         return cameras + [{"source": "test", "name": "Test camera "
-                           "(made-up arena)"}]
+                           "(made-up arena)"},
+                          {"source": "test-notags", "name": "Test camera, "
+                           "no tags (made-up arena)"}]
 
     def get(self, path):
         """GET routes: (status, body), or None for a path not the tab's."""
@@ -659,15 +723,24 @@ class Vision:
             return 400, {"error": str(error)}
         return 200, self.state()
 
-    def stream(self, write):
+    def stream(self, write, clean=False):
         """Writes the picture as an MJPEG stream through write(bytes) until
-        the camera stops or write raises."""
+        the camera stops or write raises. clean: with nothing drawn on
+        it."""
         number = 0
-        while self.running.is_set():
-            number, jpeg = self.wait_frame(number)
-            if jpeg is None:
-                continue
-            write(b"--" + BOUNDARY.encode() + b"\r\n"
-                  b"Content-Type: image/jpeg\r\n"
-                  + f"Content-Length: {len(jpeg)}\r\n\r\n".encode()
-                  + jpeg + b"\r\n")
+        if clean:
+            with self.lock:
+                self.clean_viewers += 1
+        try:
+            while self.running.is_set():
+                number, jpeg = self.wait_frame(number, clean=clean)
+                if jpeg is None:
+                    continue
+                write(b"--" + BOUNDARY.encode() + b"\r\n"
+                      b"Content-Type: image/jpeg\r\n"
+                      + f"Content-Length: {len(jpeg)}\r\n\r\n".encode()
+                      + jpeg + b"\r\n")
+        finally:
+            if clean:
+                with self.lock:
+                    self.clean_viewers -= 1

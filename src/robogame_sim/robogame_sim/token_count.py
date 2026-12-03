@@ -11,6 +11,9 @@ Colours and zones are settings, so they can be tuned on the Vision tab when
 the light changes. The counts come out as {zone: {colour: count}}, the same
 shape the Teams score calculator takes.
 
+A zone's box may have a fifth number, its turn in degrees about its
+middle (x towards y), for zones set at an angle on the arena.
+
 A zone may follow an AprilTag ("tags": {zone: {"tag": id, "offset": [dx,
 dy]}}): while the tag is seen, the zone's box keeps its size and moves so
 its middle sits offset cm from the tag. Unseen, the zone stays where it
@@ -123,14 +126,51 @@ def check_colour(name, ranges):
 
 
 def check_zone(zone, box):
+    """[x0, y0, x1, y1] cm, and a turn in degrees after them when the
+    zone is set at an angle (none or 0: square to the arena)."""
     try:
-        x0, y0, x1, y1 = (float(v) for v in box)
+        values = [float(v) for v in box]
+        if len(values) not in (4, 5):
+            raise ValueError
     except (TypeError, ValueError):
-        raise ValueError(f"zone {zone}: give [x0, y0, x1, y1] in cm") \
-            from None
+        raise ValueError(f"zone {zone}: give [x0, y0, x1, y1] in cm, and "
+                         "its turn in degrees if any") from None
+    if not all(math.isfinite(v) for v in values):
+        raise ValueError(f"zone {zone}: give [x0, y0, x1, y1] in cm")
+    x0, y0, x1, y1 = values[:4]
     if x1 <= x0 or y1 <= y0:
         raise ValueError(f"zone {zone}: x1 and y1 must be over x0 and y0")
-    return [x0, y0, x1, y1]
+    angle = values[4] if len(values) == 5 else 0.0
+    angle = (angle + 180) % 360 - 180  # -180 to 180
+    return [x0, y0, x1, y1] + ([round(angle, 2)] if angle else [])
+
+
+def corners_of(box):
+    """A zone box's four corners in cm, turned by its angle about its
+    middle: top left, top right, bottom right, bottom left before the
+    turn."""
+    x0, y0, x1, y1 = box[:4]
+    angle = math.radians(box[4]) if len(box) > 4 else 0.0
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    c, s = math.cos(angle), math.sin(angle)
+    out = []
+    for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1)):
+        dx, dy = x - cx, y - cy
+        out.append((cx + dx * c - dy * s, cy + dx * s + dy * c))
+    return out
+
+
+def inside(box, x, y):
+    """Whether point (x, y) cm is in the box, turned by its angle."""
+    x0, y0, x1, y1 = box[:4]
+    if len(box) > 4 and box[4]:
+        angle = math.radians(box[4])
+        cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+        dx, dy = x - cx, y - cy
+        c, s = math.cos(angle), math.sin(angle)
+        # Turned back by the angle, into the box's own square frame.
+        x, y = cx + dx * c + dy * s, cy - dx * s + dy * c
+    return x0 <= x < x1 and y0 <= y < y1
 
 
 def check_link(zone, link):
@@ -156,17 +196,19 @@ def follow_tags(zones, links, seen):
     ({tag: (x_cm, y_cm)}) moved so its middle is at the tag plus its
     offset. Gives (zones, {zone: tag} for those moved)."""
     live, moved = {}, {}
-    for zone, (x0, y0, x1, y1) in zones.items():
+    for zone, box in zones.items():
+        x0, y0, x1, y1 = box[:4]
         link = links.get(zone)
         if link is not None and link["tag"] in seen:
             tx, ty = seen[link["tag"]]
             cx, cy = tx + link["offset"][0], ty + link["offset"][1]
             half_w, half_h = (x1 - x0) / 2, (y1 - y0) / 2
             live[zone] = [round(cx - half_w, 2), round(cy - half_h, 2),
-                          round(cx + half_w, 2), round(cy + half_h, 2)]
+                          round(cx + half_w, 2), round(cy + half_h, 2)] \
+                + list(box[4:])
             moved[zone] = link["tag"]
         else:
-            live[zone] = [x0, y0, x1, y1]
+            live[zone] = list(box)
     return live, moved
 
 
@@ -257,9 +299,10 @@ def find_blobs(mask, min_area, max_area):
 
 
 def zone_of(zones, x_cm, y_cm):
-    """The zone whose rectangle holds the point, or None."""
-    for zone, (x0, y0, x1, y1) in zones.items():
-        if x0 <= x_cm < x1 and y0 <= y_cm < y1:
+    """The first zone whose rectangle (turned, if it is) holds the point,
+    or None."""
+    for zone, box in zones.items():
+        if inside(box, x_cm, y_cm):
             return zone
     return None
 
@@ -295,9 +338,18 @@ def count_tokens(flat, config, wanted=None):
     return counts, found
 
 
+def bgr(ranges):
+    """A colour's look on the picture, from the middle of its hue range."""
+    low, high = ranges["hue_min"], ranges["hue_max"]
+    mid = (low + high) / 2 if low <= high else ((low + high + 180) / 2) % 180
+    pixel = np.uint8([[[int(mid), 230, 255]]])
+    return tuple(int(v) for v in cv2.cvtColor(pixel, cv2.COLOR_HSV2BGR)[0, 0])
+
+
 def draw_overlay(frame, matrix, config, found, counts):
-    """Draws the zones, a ring on each token found and each zone's count
-    over the camera frame."""
+    """Draws the zones, a ring in its colour on each token found (with a
+    white cross on one in no zone) and each zone's count over the camera
+    frame."""
     back = np.linalg.inv(matrix)
 
     def to_px(points):
@@ -305,9 +357,8 @@ def draw_overlay(frame, matrix, config, found, counts):
             np.array([points], dtype=np.float32), back)[0]
         return [(int(x), int(y)) for x, y in out]
 
-    for zone, (x0, y0, x1, y1) in config["zones"].items():
-        poly = np.array(to_px([(x0, y0), (x1, y0), (x1, y1), (x0, y1)]),
-                        dtype=np.int32)
+    for zone, box in config["zones"].items():
+        poly = np.array(to_px(corners_of(box)), dtype=np.int32)
         cv2.polylines(frame, [poly], True, (255, 255, 0), 2)
         total = sum(counts.get(zone, {}).values())
         label = f"Zone {zone}: {total}"
@@ -318,8 +369,10 @@ def draw_overlay(frame, matrix, config, found, counts):
                     (255, 255, 0), 2)
     for token in found:
         (x, y), = to_px([(token["x_cm"], token["y_cm"])])
-        ring = (255, 255, 255) if token["zone"] else (0, 0, 255)
+        ranges = config["colours"].get(token["colour"])
+        ring = bgr(ranges) if ranges else (255, 255, 255)
         cv2.circle(frame, (x, y), 14, (0, 0, 0), 4)
         cv2.circle(frame, (x, y), 14, ring, 2)
-        cv2.putText(frame, token["colour"][:1].upper(), (x - 5, y + 5),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, ring, 2)
+        if not token["zone"]:
+            cv2.line(frame, (x - 5, y - 5), (x + 5, y + 5), (255, 255, 255), 2)
+            cv2.line(frame, (x - 5, y + 5), (x + 5, y - 5), (255, 255, 255), 2)

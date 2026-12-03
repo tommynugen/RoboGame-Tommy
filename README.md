@@ -646,61 +646,101 @@ camera, the bridge or controllers.
 
 The **Scoring** tab (`#scoring`, Alt+2) is game day on one screen. It
 uses the Teams tab's match timer and scores and the Vision tab's camera
-and token count; it adds the match settings, zones on the camera
-picture, points by hand, the results at the buzzer, a CSV for each
-match, a self-test and a tag sheet. Nothing on it needs the internet.
+and token count; it adds the arena set up on the camera picture, the
+match settings, points and counts by hand, the results at the buzzer, a
+CSV for each match, a self-test and a tag sheet. Nothing on it needs the
+internet, and AprilTags are optional.
+
+The camera picture fills the screen. Along its top are the tools for
+placing things on it; beside it, a slim panel with pages **Box**,
+**Colours**, **Score**, **Match** and **Checks**, so every setting is
+changed while the picture stays in view, with no scrolling (checked at
+1280 x 720 and up). Numbers are sliders: drag one, or tap its number to
+type the value exactly (Enter keeps it, Escape goes back). Every change
+is saved at once (`Saved ✓` flashes); **Undo** and **Redo** (Ctrl+Z,
+Ctrl+Shift+Z) step back and forward through them, a slider dragged or a
+box nudged counting as one step.
+
+To set up the arena (once per room; then save it as a preset):
+
+1. Plug the USB webcam into the computer running the app, aimed down at
+   the arena, and press **Get ready** (or pick the camera in the list
+   and **Camera on**). Auto picks a USB camera over a laptop's own.
+2. **Corners**, then click the arena's corners 1 to 4 on the picture in
+   order: 1 bottom right, 2 top right, 3 top left, 4 bottom left, as the
+   tag sheet names them. Then drag any numbered corner to fine-tune it.
+   If the corner tags are on the arena and seen, they place the corners
+   by themselves (a dashed outline); corners placed by hand (orange)
+   win over them until **Reset to tags**. With neither, the whole
+   picture is taken as the arena.
+3. Drag the boxes onto the real zones 1 to 3 and the bases. Click a box
+   to choose it: drag it to move it, drag a corner handle to stretch
+   it (the corner across stays put), drag its round knob to turn it
+   (it snaps to square near 0 and 90 degrees). **+ Zone**, **+ Base**,
+   **+ 2x**, **+ Decoy** and **+ No-score** add one: drag it out on the
+   picture, or click to drop one there. The Box page sets the chosen
+   box's name, kind, **multiplier**, **team**, turn, size and tag;
+   Delete removes it. A token in a 2x, decoy or no-score area counts
+   for the area, even inside a zone (areas start at x2, x0 and x0).
+4. On the Colours page, open a colour, press **Sample from picture** and
+   click one of its tokens: its hue becomes the token's, ±10, with at
+   least 55% of its saturation and brightness. Tune it with the **Hue**,
+   **Tolerance**, least saturation and least brightness sliders until
+   each token has a ring. Each colour's **value** is the slider beside
+   its name. **Add** a new colour by name.
+5. Each token found is ringed on the picture in its colour (dashed when
+   it is in no box), and each box shows its name, multiplier, count of
+   each colour and points. Check them against the arena.
+6. **Save preset** keeps the whole set up (corners, boxes, colours,
+   values, match settings; not the camera) under a name; the **Load
+   preset** list puts one back (Undo goes back again), and the Match page
+   removes them. Presets are kept in `match-presets.json` beside
+   `match.json`.
 
 To run a match:
 
-1. Plug the USB webcam into the computer running the app, aimed down at
-   the arena with the four corner tags (1 to 4) in view.
-2. Press **Get ready**. It turns the camera on (Camera: Auto picks a USB
-   camera over a laptop's own; pick another in the list if the picture
-   is wrong), counts tokens from it, feeds the counts to the scores and
-   sets the Teams tab's ruleset to **Zones**.
-3. Press **Self-test**. Each line says OK, Check or Problem and what to
-   do: camera on and fast enough, corner and zone tags seen, tokens of
-   each colour seen (and no colour seeing hundreds of spots), teams
-   signed up, timer, and the CSV folder writable.
-4. Add teams by name, or let them sign up from phones (the Teams tab's
-   QR code; teams only give a name under Zones).
-5. **Start**. Scores follow the camera live. **+1 / +5 / −1 / −5** add or
-   take points by hand for a team, shown as "+N by hand".
-6. At 0:00 the scores freeze and **Final results** show: teams by
+1. Press **Self-test** (the Checks page). Each line says OK, Check or
+   Problem and what to do: camera on and fast enough, corners placed or
+   tags seen, tokens of each colour seen (and no colour seeing hundreds
+   of spots), teams signed up, timer, and the CSV folder writable.
+2. Add teams by name on the Score page, or let them sign up from phones
+   (the Teams tab's QR code; teams only give a name under Zones).
+3. **Start**. Scores follow the camera live. **+1 / +5 / −1 / −5** on the
+   Score page add or take points by hand for a team ("+N by hand").
+4. **Count by hand** is the fallback when the camera cannot be trusted:
+   it stops the camera's count, and each box on the picture shows − and
+   + beside each colour to tap its count down and up. The scores follow
+   those counts. **Back to the camera** (or the button again) hands the
+   counts back to the camera.
+5. At 0:00 the scores freeze and **Final results** show: teams by
    score, with the tokens in each zone at the buzzer. **Fix scores**
-   unlocks them (the clock stays at 0:00) to change points by hand or
-   counts, then **Lock scores**. **New match** (or Reset) starts the
-   next one; points by hand go back to 0. **Big screen** shows only the
-   clock and scores, full screen, for the room.
+   unlocks them (the clock stays at 0:00) to change points or counts by
+   hand, then **Lock scores**. **New match** (or Reset) starts the next
+   one; points by hand go back to 0.
+6. **Scoreboard** shows the clock and the teams by score, big and full
+   screen, for a projector; Escape leaves it.
 
 **Match settings** are kept in `~/.local/share/robogame_sim/match.json`
-and apply at once, so the game's rules change with no code edits:
-
-- Match length (`mm:ss` or seconds; also sets the Teams tab's timer).
-- Each token colour's **value** and, optionally, the **team** it
-  belongs to; **Calibrate** then a click on one token sets the colour's
-  range from that token (hue ±10, at least 55% of its saturation and
-  value). **Add colour** for a new one.
-- Each zone's name, kind (zone or base, a label), **multiplier**,
-  **tag** and **team**. A zone's points go to its team, or to every team
-  for Everyone. **Draw**, then drag out the zone on the camera picture;
-  drag a zone to move it. A zone with a tag follows it while the camera
-  sees it, keeping where it was drawn from the tag; with its tag unseen
-  it stays as drawn (a dashed outline means it is following its tag).
-  Zones that overlap count a token for the one higher in the list.
-- More settings: token size, how many frames the counts are steadied
-  over (each zone and colour's median, 9 frames by default, so a robot
-  passing over a token does not take its points away), how often a CSV
-  row is written, and the printed tag size.
+and apply at once, so the game's rules change with no code edits: the
+arena's corners placed by hand (as shares of the picture, so a new
+camera resolution keeps them), each box (kind, multiplier, team, tag,
+size and turn), each colour's ranges, value and team, and on the Match
+page the match length (also the Teams tab's timer; tap to type `mm:ss`),
+token size, how many frames the counts are steadied over (each zone and
+colour's median, 9 by default, so a robot passing over a token does not
+take its points away), how often a CSV row is written and the printed
+tag size. A box with a tag follows it while the camera sees it, from
+where it was drawn; dragging it by hand stops that until **Reset to
+tags**. Zones and bases that overlap count a token for the one higher
+in the list.
 
 The score under ruleset Zones is, for each team,
 
     sum over zones and colours of count x value x multiplier
 
 over the zones and colours that are that team's or Everyone's, plus its
-points by hand. With the corner tags unseen, the whole picture is taken
-as the arena (zones still work once drawn); a corner tag hidden for a
-moment keeps the arena's last place.
+points by hand. A corner tag hidden for a moment keeps the arena's last
+place.
 
 Each match writes `~/.local/share/robogame_sim/matches/match-DATE-TIME.csv`
 from Start: a row each second (and at start, pause, resume, the buzzer
@@ -709,7 +749,8 @@ each zone's count of each colour and its points, and each robot tag's
 place, heading and speed when robots carry tags. The tab lists the last
 30 to download.
 
-**Tag sheet** opens a printable page of AprilTags (25h9, as the camera
+The **AprilTag sheet** (on the Checks page) is optional: corners and
+zones work without tags. It opens a printable page of AprilTags (25h9, as the camera
 looks for): the four corner tags and each zone's and base's tag, labelled,
 at a set size (8 cm by default; print at 100%). The default zones use
 tags 10, 11 and 12 and the bases 20 and 21; change them on the tab to
@@ -718,14 +759,48 @@ match the tags on the arena.
 The default values (red 3, blue 2, yellow 1, green 1; zones x1, x2, x3,
 bases x1) are placeholders until the game's rules are set on the tab.
 API: `GET /api/scoring`, POST `/api/scoring/settings` (any of
-`match_seconds`, `camera`, `colours`, `zones`, `min_area`, `max_area`,
-`smooth_frames`, `log_seconds`, `tag_cm`), `/api/scoring/zone`,
+`match_seconds`, `camera`, `colours`, `zones`, `corners`, `min_area`,
+`max_area`, `smooth_frames`, `log_seconds`, `tag_cm`), `/api/scoring/zone`
+(`{"id"}` or `{"kind"}` for a new one, and any of `name`, `kind`,
+`multiplier`, `team`, `tag`, `box` cm, `angle` degrees, `hand`),
 `/api/scoring/zone/remove`, `/api/scoring/zone/draw` and `/zone/move`
-(px on the picture), `/api/scoring/colour`, `/api/scoring/colour/remove`,
+(px on the picture), `/api/scoring/corners` (`{"points": [[x, y] px] x
+4}`, or `null`), `/api/scoring/reset_tags`, `/api/scoring/undo`,
+`/api/scoring/redo`, `/api/scoring/preset/save`, `/preset/load` and
+`/preset/remove` (`{"name"}`), `/api/scoring/manual` (`{"on"}`),
+`/api/scoring/count` (`{"zone", "colour", "delta"}` or `"value"`),
+`/api/scoring/colour`, `/api/scoring/colour/remove`,
 `/api/scoring/calibrate` (`{"colour", "x", "y"}` px), `/api/scoring/ready`,
 `/api/scoring/team`, `/api/scoring/test`; `/api/teams/adjust`
 (`{"id", "delta"}`) for points by hand; `GET /scoring/tags?cm=8` and
-`/api/scoring/logs/NAME.csv`.
+`/api/scoring/logs/NAME.csv`. The tab shows `/vision/stream.mjpg?clean=1`,
+the picture with nothing drawn on it, and draws its own marks over it.
+
+The sliders are `controls.js`, shared by every tab (load it as
+`dialogs.js` is, then `slider({label, min, max, step, value, unit,
+onInput, onChange})`); the Vision tab's settings use it too.
+
+Checked 2026-12-02 (on-feed set up): tests (`test_scoring.py`, 19:
+turned boxes holding their tokens, areas counted before zones and new
+boxes named, corners placed by hand on the tagless test camera giving the
+expected count and score and winning over corner tags until Reset to
+tags, undo and redo with a slider drag as one step, presets saved, read
+back by a fresh app and loaded, counts tapped by hand while the camera's
+count is ignored, and the new routes over HTTP) and the whole suite (378
+passed with OpenCV 5.1, 355 without, after #65). Clicked through in headless Chromium on the app
+(no ROS) with the new **Test camera, no tags**, at 1600 x 900 and
+1280 x 720 with no page scrolling: corners 1 to 4 clicked and corner 3
+dragged; Zone 1 dragged onto a red token (its count and score went up),
+Zone 3 turned 74 degrees by its knob, stretched by a handle and its
+multiplier typed as 4; a 2x area dragged out round a yellow token and a
+no-score area dropped by a click; yellow and red sampled from tokens and
+red's tolerance moved by its slider, with all 7 tokens ringed; the match
+length typed as 0:10, Start, live scores, the buzzer, results and the
+CSV; Count by hand on and + tapped on Zone 2's blue on the picture, then
+back to the camera; Undo and Redo; a preset saved, Reset to tags, the
+preset loaded back; the Scoreboard and Escape; and the Vision tab's
+picture quality typed on its slider, applied and put back by Defaults.
+No errors in the page. Not yet run on the real arena's webcam or pucks.
 
 Checked 2026-12-02: tests (`test_scoring.py`: settings checked, saved and
 read back; count x value x multiplier by owner; points by hand freezing
@@ -1067,8 +1142,12 @@ Settings, changed while it runs: the arena's side (112 cm, as the node
 has it), how far the corners are pushed out from the corner tags (40 px,
 its `resize_parameter`), the detector's threshold windows and smallest
 tag, the camera's size and frame rate, the picture quality, and what is
-drawn. Save picture downloads the frame. `test` draws a made-up arena
-with tag 5 going round, for trying the tab with no camera.
+drawn, each a slider with its number tapped to type it (as on the
+Scoring tab), then Apply. Save picture downloads the frame. `test` draws
+a made-up arena with tag 5 going round, for trying the tab with no
+camera; `test-notags` (Test camera, no tags) a skewed board with tokens
+and no tags, for setting the arena up by hand. Corners placed by hand on
+the Scoring tab are used here too.
 
 Needs OpenCV with aruco (`sudo apt install python3-opencv`); without it
 the tab says so and still shows `/arena/tags`. `vision.py` does this:

@@ -61,7 +61,7 @@ def test_camera_choices_keep_the_one_in_use(monkeypatch):
     seen.change({"source": "rtsp://cam/1"})
     status, body = seen.get("/api/vision/cameras")
     assert status == 200 and [c["source"] for c in body["cameras"]] == \
-        ["0", "rtsp://cam/1", "test"]
+        ["0", "rtsp://cam/1", "test", "test-notags"]
 
 
 cv2 = pytest.importorskip("cv2")

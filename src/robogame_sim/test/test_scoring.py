@@ -303,10 +303,19 @@ def test_calibrate_draw_and_move_on_the_picture():
     tab.move_zone({"id": "1", "from": px(70, 90), "to": px(20, 50)})
     assert tab.config["zones"][0]["box"] == pytest.approx([10, 40, 40, 60],
                                                           abs=0.3)
-    # A zone whose tag is seen cannot be dragged off it.
+    # A zone following its seen tag, dragged by hand, stays where it is
+    # put (placed by hand wins) until Reset to tags.
     see(seen, picture([], {11: (90, 90)}))
-    with pytest.raises(ValueError, match="follows tag 11"):
-        tab.move_zone({"id": "2", "from": px(60, 50), "to": px(10, 10)})
+    assert seen.following == {"2": 11}
+    tab.move_zone({"id": "2", "from": px(60, 50), "to": px(10, 10)})
+    right = tab.config["zones"][1]
+    assert right["hand"] and right["box"] == pytest.approx([0, 0, 30, 30],
+                                                           abs=0.3)
+    see(seen, picture([], {11: (90, 90)}))
+    assert seen.following == {}
+    tab.reset_to_tags()
+    see(seen, picture([], {11: (90, 90)}))
+    assert seen.following == {"2": 11}
     # Drawn while its tag is seen: it keeps following, from there.
     tab.draw_zone({"id": "2", "from": px(80, 80), "to": px(100, 100)})
     assert tab.config["zones"][1]["offset"] == pytest.approx([0, 0], abs=0.3)
@@ -485,6 +494,200 @@ def test_routes_over_http(tmp_path):
         if vision.cv2 is not None:
             status, sheet = call(base + "/scoring/tags?cm=5")
             assert status == 200 and b"5 cm" in sheet
+    finally:
+        app.shutdown()
+        app.server_close()
+
+
+# The arena set up on the picture, with no tags
+
+def test_turned_boxes_hold_the_tokens_inside_them():
+    box = token_count.check_zone("1", [40, 50, 80, 54, 90])
+    assert box == [40, 50, 80, 54, 90]
+    # Turned a quarter: 4 cm across and 40 cm down, round (60, 52).
+    assert token_count.inside(box, 60, 70)
+    assert not token_count.inside(box, 75, 52)
+    assert token_count.check_zone("1", [0, 0, 5, 5, 0]) == [0, 0, 5, 5]
+    assert token_count.check_zone("1", [0, 0, 5, 5, 270]) == [0, 0, 5, 5, -90]
+    with pytest.raises(ValueError):
+        token_count.check_zone("1", [0, 0, 5])
+    live, moved = token_count.follow_tags({"1": [0, 0, 10, 10, 30]},
+                                          {"1": {"tag": 9, "offset": [0, 0]}},
+                                          {9: (50, 50)})
+    assert live["1"] == [45, 45, 55, 55, 30] and moved == {"1": 9}
+
+
+def test_areas_count_before_zones_and_new_boxes_get_names():
+    zones = [{"id": "1", "name": "Zone 1", "multiplier": 1,
+              "box": [0, 0, 50, 50]},
+             {"id": "A1", "name": "No-score", "kind": "noscore",
+              "box": [10, 10, 20, 20]},
+             {"id": "A2", "name": "2x area", "kind": "double",
+              "box": [30, 30, 40, 40], "angle": 45}]
+    config = rules(zones)
+    assert [z["multiplier"] for z in config["zones"]] == [1, 0, 2]
+    tokens = scoring.token_config(config)
+    assert list(tokens["zones"]) == ["A1", "A2", "1"]
+    assert tokens["zones"]["A2"] == [30, 30, 40, 40, 45]
+    assert token_count.zone_of(tokens["zones"], 15, 15) == "A1"
+    assert token_count.zone_of(tokens["zones"], 35, 35) == "A2"
+    assert token_count.zone_of(tokens["zones"], 5, 5) == "1"
+    # An area inside a zone is meant to be: no overlap warning.
+    assert scoring.overlaps(config["zones"]) == []
+    tab = scoring.Scoring(vision.Vision(), teams.Teams())
+    tab.change({"zones": config["zones"]})
+    assert tab.change_zone({"kind": "decoy"}) == "A3"
+    assert tab.config["zones"][-1]["name"] == "Decoy"
+    assert tab.config["zones"][-1]["multiplier"] == 0
+    assert tab.change_zone({"kind": "base"}) == "B1"
+    assert tab.config["zones"][-1]["name"] == "Base 1"
+    with pytest.raises(ValueError, match="kind"):
+        tab.change_zone({"kind": "moat"})
+
+
+def test_corners_by_hand_win_over_the_whole_picture_and_tags():
+    pytest.importorskip("cv2")
+    seen, store, tab, alpha, _ = game(zones=[
+        {"id": "1", "name": "Left", "multiplier": 1, "team": "Alpha",
+         "box": [10, 15, 30, 30]}])
+    seen.change_tokens({"on": True})
+    camera = vision.TestCamera(800, 600, tags=False)
+    _, frame = camera.read()
+    see(seen, frame)
+    assert seen.arena_from == "whole picture"
+    with pytest.raises(ValueError, match="cross"):
+        tab.set_corners({"points": [camera.plain_corners()[i]
+                                    for i in (0, 2, 1, 3)]})
+    tab.set_corners({"points": camera.plain_corners()})
+    assert len(tab.config["corners"]) == 4
+    for _ in range(5):
+        see(seen, frame)
+    assert seen.arena_from == "by hand"
+    # The test camera's red token at (16.8, 22.4) cm is in Left.
+    assert store.counts == {"1": {"red": 1}}
+    assert scores(store)["Alpha"] == 3
+    state = tab.state()
+    assert state["corner_px"][2] == pytest.approx(
+        camera.plain_corners()[2], abs=1)
+    assert any(t["colour"] == "blue" for t in state["found"])
+    # Hand corners win over corner tags; Reset to tags gives them back.
+    see(seen, picture([], {}))
+    assert seen.arena_from == "by hand" and seen.tag_corners is not None
+    tab.reset_to_tags()
+    see(seen, picture([], {}))
+    assert seen.arena_from == "tags" and tab.config["corners"] is None
+    with pytest.raises(ValueError, match="close"):
+        scoring.check_corners([[0, 0], [0.01, 0], [0.01, 0.01], [0, 0.01]])
+
+
+def test_undo_redo_and_slider_drags_are_one_step(tmp_path):
+    tab = scoring.Scoring(vision.Vision(), teams.Teams(),
+                          path=str(tmp_path / "match.json"))
+    tab.change_zone({"id": "1", "multiplier": 4})
+    for value in (5, 6, 7):  # one slider dragged: one step
+        tab.change_zone({"id": "1", "multiplier": value})
+    tab.change_colour({"name": "red", "value": 9})
+    assert tab.state()["history"] == {"undo": 2, "redo": 0}
+    tab.undo()
+    assert tab.config["colours"]["red"]["value"] == 3
+    tab.undo()
+    assert tab.config["zones"][0]["multiplier"] == 1
+    with pytest.raises(ValueError, match="nothing to undo"):
+        tab.undo()
+    tab.redo()
+    assert tab.config["zones"][0]["multiplier"] == 7
+    # Saved at once, undone or not.
+    saved = json.loads((tmp_path / "match.json").read_text())
+    assert saved["zones"][0]["multiplier"] == 7
+    tab.change({"match_seconds": 90})
+    assert tab.state()["history"]["redo"] == 0
+    tab.undo()
+    assert tab.teams.timer_state()["duration"] == 120
+
+
+def test_presets_keep_the_whole_set_up(tmp_path):
+    tab = scoring.Scoring(vision.Vision(), teams.Teams(),
+                          path=str(tmp_path / "match.json"))
+    tab.change({"corners": [[0.1, 0.1], [0.9, 0.1], [0.9, 0.9], [0.1, 0.9]],
+                "camera": "2"})
+    tab.change_zone({"id": "1", "multiplier": 5, "angle": 30})
+    tab.save_preset("Game day")
+    tab.change({"corners": None, "camera": "auto"})
+    tab.change_zone({"id": "1", "multiplier": 1, "angle": 0})
+    again = scoring.Scoring(vision.Vision(), teams.Teams(),
+                            path=str(tmp_path / "match.json"))
+    assert again.state()["presets"] == ["Game day"]
+    again.load_preset("Game day")
+    assert again.config["zones"][0]["multiplier"] == 5
+    assert again.config["zones"][0]["angle"] == 30
+    assert again.config["corners"][1] == [0.9, 0.1]
+    assert again.config["camera"] == "auto"  # the camera is not in it
+    assert again.state()["preset"] == "Game day"
+    again.undo()
+    assert again.config["corners"] is None
+    with pytest.raises(ValueError, match="no such"):
+        again.load_preset("Nope")
+    again.remove_preset("Game day")
+    assert again.state()["presets"] == []
+
+
+def test_counts_by_hand_on_the_feed():
+    seen, store, tab, alpha, bravo = game()
+    tab.set_manual(True)
+    assert tab.state()["manual"]
+    tab.count({"zone": "1", "colour": "red", "delta": 1})
+    tab.count({"zone": "1", "colour": "red", "delta": 1})
+    tab.count({"zone": "2", "colour": "blue", "value": 3})
+    tab.count({"zone": "2", "colour": "blue", "delta": -5})
+    assert store.counts == {"1": {"red": 2}}
+    assert scores(store) == {"Alpha": 6, "Bravo": 0}
+    # The camera's count does not touch counts by hand.
+    store.camera_counts({"1": {"red": 9}})
+    assert store.counts == {"1": {"red": 2}}
+    with pytest.raises(ValueError, match="no such zone"):
+        tab.count({"zone": "9", "colour": "red"})
+    tab.set_manual(False)
+    store.camera_counts({"1": {"red": 1}})
+    assert scores(store)["Alpha"] == 3
+
+
+def test_new_routes_over_http(tmp_path):
+    seen, store = vision.Vision(), teams.Teams()
+    tab = scoring.Scoring(seen, store, path=str(tmp_path / "match.json"))
+    app = ThreadingHTTPServer(("127.0.0.1", 0), gamemaster.handler(
+        book=app_log.LogBook(), vision=seen, teams=store, scoring=tab))
+    threading.Thread(target=app.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{app.server_port}"
+    try:
+        status, page = call(base + "/scoring")
+        assert b'<script src="controls.js">' in page
+        status, js = call(base + "/controls.js")
+        assert status == 200 and b"function slider" in js
+        status, body = call(base + "/api/scoring/corners",
+                            {"points": [[0, 0], [9, 0], [9, 9], [0, 9]]})
+        assert status == 400 and b"camera on" in body
+        status, body = call(base + "/api/scoring/zone",
+                            {"kind": "noscore", "box": [1, 1, 9, 9]})
+        state = json.loads(body)
+        assert status == 200 and state["config"]["zones"][-1]["id"] == "A1"
+        assert state["history"]["undo"] == 1 and state["kinds"]["double"]
+        status, body = call(base + "/api/scoring/undo", {})
+        assert len(json.loads(body)["config"]["zones"]) == 5
+        assert call(base + "/api/scoring/undo", {})[0] == 400
+        call(base + "/api/scoring/redo", {})
+        status, body = call(base + "/api/scoring/preset/save",
+                            {"name": "Mine"})
+        assert json.loads(body)["presets"] == ["Mine"]
+        status, body = call(base + "/api/scoring/preset/load",
+                            {"name": "Mine"})
+        assert status == 200
+        status, body = call(base + "/api/scoring/manual", {"on": True})
+        assert json.loads(body)["manual"] is True
+        status, body = call(base + "/api/scoring/count",
+                            {"zone": "1", "colour": "red", "delta": 2})
+        assert json.loads(body)["counts"] == {"1": {"red": 2}}
+        status, body = call(base + "/api/scoring/reset_tags", {})
+        assert status == 200
     finally:
         app.shutdown()
         app.server_close()
