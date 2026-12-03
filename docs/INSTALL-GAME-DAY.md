@@ -35,7 +35,12 @@ Open RoboGame Gamemaster from the app menu. In the app:
 - The **Camera** chip at the top should go green once the webcam works. The
   Vision tab shows the live camera.
 
-## 3. Three common fixes
+## 3. Four common fixes
+
+**Buttons say "not found".** The app was still open from before an install
+or update, so it runs the old version. A yellow bar at the top says so:
+press **Restart now**. If there is no bar, press **Quit** (top right) and
+open RoboGame Gamemaster from the app menu again.
 
 **Webcam permission.** The camera shows "permission denied". The installer
 adds you to the `video` group, but it only counts after you **log out and log

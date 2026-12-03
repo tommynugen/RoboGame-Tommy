@@ -12,9 +12,13 @@ say() {
     command -v notify-send >/dev/null && notify-send "RoboGame Gamemaster" "$1"
 }
 
-# Already up: just show it, without waiting for ROS to source.
-# app_window.py needs no ROS; it ends with 2 if it cannot show a window.
-if command -v curl >/dev/null && curl -s -o /dev/null -m 1 http://localhost:8766/; then
+# Already up and on the code in this repo: just show it, without waiting
+# for ROS to source. app_window.py needs no ROS; it ends with 2 if it
+# cannot show a window. One left from before an update says "stale" (or
+# nothing, if older still): starting the app below replaces it, since its
+# old code would answer the new pages with "not found".
+if command -v curl >/dev/null \
+    && curl -s -m 1 http://localhost:8766/api/app | grep -q '"stale": false'; then
     python3 "$repo/src/robogame_sim/robogame_sim/app_window.py" \
         http://localhost:8766/ >>"$log" 2>&1 && exit 0
     exec xdg-open http://localhost:8766/

@@ -50,6 +50,9 @@ Serves http://localhost:8766 with these tabs, and the Setup tab:
 Update, by Quit, gets the newest version (git pull and the colcon build,
 as the Upkeep tab's update job) and starts the app again on the tab
 shown, in the same window. With nothing new it says so and goes on.
+When the code on disk changed under the running app (the installer or a
+pull), a yellow bar says so with Restart now, as the old app would answer
+the new pages "not found" (code_changed, replace_stale).
 
 Right of the tabs a status bar shows, every 2 s from GET /api/app,
 whether ROS is on, the sim's state, the BLE bridge's, how many robots
@@ -80,6 +83,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.request
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote
@@ -115,6 +119,31 @@ QUIET = ("/api/check",)
 PORT = 8766
 # When this app started: the page reloads when it changes, after an update.
 BOOT = time.time()
+
+
+def code_stamp(folder=HERE):
+    """The app's Python files as they are on disk: name, size and change
+    time of each. The pages are read from disk on each request but the
+    Python only at start, so once a git pull (the installer, Upkeep or
+    Update) changes the code under a running app, its pages ask for
+    routes it does not have and get 404s. This tells when that is."""
+    stamp = []
+    for name in sorted(os.listdir(folder)):
+        if name.endswith(".py"):
+            info = os.stat(os.path.join(folder, name))
+            stamp.append((name, info.st_size, info.st_mtime_ns))
+    return tuple(stamp)
+
+
+CODE = code_stamp()
+
+
+def code_changed():
+    """Whether this app's code on disk is not the code it is running."""
+    try:
+        return code_stamp() != CODE
+    except OSError:
+        return True
 
 HTML = "text/html; charset=utf-8"
 NO_ROS = b"""<!doctype html><meta charset="utf-8">
@@ -367,8 +396,10 @@ def status(console, sim, book, bridge=None, upkeep=None, chase=None,
            vision=None, teams=None):
     """What the shell's status bar shows: whether ROS is on, the sim's
     state, the robots and arena the console sees, the upkeep job's, the
-    arena camera's, the match timer's and the newest error line."""
-    reply = {"boot": BOOT,
+    arena camera's, the match timer's and the newest error line. stale
+    says the code on disk changed since the app started (code_changed),
+    so the page asks to start it again."""
+    reply = {"boot": BOOT, "stale": code_changed(),
              "console": console is not None, "sim": None, "robots": None,
              "arena": None, "bridge": None, "upkeep": None, "camera": None,
              "timer": teams.timer_state() if teams is not None else None,
@@ -429,24 +460,37 @@ def start_console(args, book):
 class Updater:
     """The Update button: runs upkeep's update job, then, if the checkout
     moved to a new commit, calls restart(tab) to start the app again on
-    that tab. state is idle, running, restarting, current (nothing new),
-    or failed with detail saying why."""
+    that tab. It also starts again when the pull found nothing new but
+    the code on disk is newer than the app's (changed(), code_changed by
+    default), as after the installer pulled under a running app. state
+    is idle, running, restarting, current (nothing new), or failed with
+    detail saying why.
 
-    def __init__(self, upkeep, book, restart):
+    POST /api/restart starts the app again on the tab given, with no
+    pull: the page's button when it finds the app stale."""
+
+    def __init__(self, upkeep, book, restart, changed=code_changed):
         self.upkeep, self.book, self.restart = upkeep, book, restart
+        self.changed = changed
         self.state, self.detail = "idle", ""
 
     def status(self):
         return {"state": self.state, "detail": self.detail}
 
     def post(self, path, read_body):
-        if path != "/api/update":
+        if path not in ("/api/update", "/api/restart"):
             return None
         body = read_body()
         tab = body.get("tab") if isinstance(body, dict) else None
         tab = tab if tab in TABS else "editor"
         if self.state in ("running", "restarting"):
             return 400, {"error": "an update is already running"}
+        if path == "/api/restart":
+            self.state, self.detail = "restarting", ""
+            say(self.book, "Starting the app again on its newer code.")
+            # After the reply goes out, so the page hears it.
+            threading.Timer(0.3, self.restart, [tab]).start()
+            return 200, self.status()
         before = self.upkeep.head() if self.upkeep.root else None
         try:
             self.upkeep.start("update")
@@ -468,7 +512,8 @@ class Updater:
             self.detail = f"the update failed (code {code}): see Upkeep"
             say(self.book, f"Update failed (code {code}): see the Upkeep "
                 "tab.", "error")
-        elif before is not None and self.upkeep.head() == before:
+        elif (before is not None and self.upkeep.head() == before
+              and not self.changed()):
             self.state, self.detail = "current", "already the newest version"
             say(self.book, "Update: already the newest version.")
         else:
@@ -556,6 +601,59 @@ def open_window(url, book, quitting, kept=None):
     return window
 
 
+def running_app(port, timeout=2):
+    """What a Gamemaster already on port says to GET /api/app, or None
+    when nothing there answers like one."""
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/app",
+                                    timeout=timeout) as reply:
+            app = json.load(reply)
+    except (OSError, ValueError):
+        return None
+    return app if isinstance(app, dict) and "boot" in app else None
+
+
+def replace_stale(port, wait=15):
+    """When the Gamemaster already on port runs older code than this one
+    (its /api/app says stale, or is from before it said so), asks it to
+    quit and takes the port: a server, or None to leave the running app
+    be. Its pages would otherwise be the new ones on disk, calling routes
+    its old code does not have (the 404s after an install or update)."""
+    app = running_app(port)
+    if app is None:
+        # Held but not answering: maybe an app still stopping (asked to
+        # quit by the installer), so give it a few seconds.
+        return take_port(port, min(wait, 5))
+    if app.get("stale") is False:
+        return None
+    print("An older RoboGame Gamemaster is running on port "
+          f"{port}: stopping it and starting this one.", flush=True)
+    try:
+        urllib.request.urlopen(urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/quit", data=b"{}",
+            method="POST"), timeout=5).close()
+    except OSError:
+        pass
+    server = take_port(port, wait)
+    if server is None:
+        print("It did not stop: run  pkill -f robogame_gamemaster  and "
+              "start the app again.", flush=True)
+    return server
+
+
+def take_port(port, wait):
+    """A server on port once it is free, trying for wait seconds, or
+    None."""
+    end = time.monotonic() + wait
+    while True:
+        try:
+            return ThreadingHTTPServer(("127.0.0.1", port), None)
+        except OSError:
+            if time.monotonic() >= end:
+                return None
+            time.sleep(0.25)
+
+
 def main(args=None):
     parser = argparse.ArgumentParser(description="RoboGame Gamemaster")
     parser.add_argument("--port", type=int, default=PORT)
@@ -576,6 +674,8 @@ def main(args=None):
     try:
         server = ThreadingHTTPServer(("127.0.0.1", options.port), None)
     except OSError:
+        server = replace_stale(options.port)
+    if server is None:
         # Already running: show it and stop.
         print(f"The RoboGame Gamemaster is already on {url}.", flush=True)
         if options.no_browser:
