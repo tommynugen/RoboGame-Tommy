@@ -164,8 +164,10 @@ class Detector:
         aruco = cv2.aruco
         self.dictionary = aruco.getPredefinedDictionary(
             aruco.DICT_APRILTAG_25h9)
-        params = (aruco.DetectorParameters() if hasattr(
-            aruco, "DetectorParameters") else aruco.DetectorParameters_create())
+        # OpenCV 4.6 (Ubuntu 24.04) has a DetectorParameters class that
+        # crashes Python when set; it wants the _create() call instead.
+        params = (aruco.DetectorParameters() if hasattr(aruco, "ArucoDetector")
+                  else aruco.DetectorParameters_create())
         params.cornerRefinementMethod = aruco.CORNER_REFINE_APRILTAG
         params.adaptiveThreshWinSizeMin = settings["thresh_min"]
         params.adaptiveThreshWinSizeMax = settings["thresh_max"]

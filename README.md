@@ -139,6 +139,24 @@ red message on failure, adds you to the `video` group and opens the app
 when a screen is there (`--no-launch` skips that). Not opened in Gazebo
 on 24.04 here: only the build was checked.
 
+Checked 2026-12-02, game-day run on fresh `ubuntu:24.04` and
+`ubuntu:26.04` containers (a user with sudo, no display): the guide's
+`curl ... | bash` line ran with no questions and finished on both
+(Jazzy and Lyrical; the Camera view card built on both, again not opened
+in Gazebo). The tests passed on 26.04 (399 passed, 2 skipped) but on
+24.04 they crashed Python: OpenCV 4.6 there has a `DetectorParameters`
+class that segfaults when set, so `vision.Detector` now uses
+`DetectorParameters_create()` unless OpenCV has `ArucoDetector` (4.7 and
+up). With that, 24.04 also passes 399. Then the Gamemaster's Scoring tab
+in headless Chromium on each, with a made-up camera (an MJPEG stream of
+a square arena with four corner tags, a zone tag and seven tokens, since
+containers have no webcam): Get ready (camera on, 10 pictures a second),
+Self-test (no Problem lines), Add team, Add zone and Draw it by dragging,
+Calibrate red by one click, a 10 s match to the buzzer (Alpha 15 =
+3 red x 3 + 2 blue x 2 + yellow + green, as expected), Final results,
+the CSV download (12 rows) and the tag sheet. All passed on both. Not
+checked: a real webcam, real pucks, Gazebo's window.
+
 Checked 2026-12-01 on an Arch PC (Hyprland, NVIDIA, Podman 6.2,
 distrobox 1.8.2): `./install.sh --box` ran again over an existing
 `robogame` box and finished, the colcon build and pytest (364 passed, 2
