@@ -16,8 +16,8 @@ Tracked tasks and features for the senior design capstone. Items here show up in
 - [x] MVP: count tokens per zone automatically from the overhead camera (color tracking) and feed the Teams score calculator, replacing typed counts (still to do: tune colours and zones on the real camera and pucks, now done in the app with the Scoring tab's Calibrate, Draw and Self-test)
 - [x] MVP: match timer in the Gamemaster (start/pause/reset, visible countdown, freezes scores at time up)
 - [x] MVP: easy how-to-play instructions screen for players and capstone-day visitors (per ruleset)
-- [ ] One-command Ubuntu 24.04/26.04 install with ROS 2 + Gazebo, Camera view on 24.04, and a one-page game-day install guide
-- [ ] Verify a fresh game-day install on Ubuntu 24.04 and 26.04 with a full Gamemaster click-through (include the Scoring tab: Get ready, Self-test, draw zones, Calibrate, a short match to the buzzer and its CSV, the tag sheet)
+- [ ] One-command Ubuntu 24.04/26.04 install with ROS 2 + Gazebo, Camera view on 24.04, and a one-page game-day install guide (installs verified on 24.04 and 26.04 in containers and the card builds on both; still to do: see the card in a real Gazebo window on 24.04)
+- [x] Verify a fresh game-day install on Ubuntu 24.04 and 26.04 with a full Gamemaster click-through (include the Scoring tab: Get ready, Self-test, draw zones, Calibrate, a short match to the buzzer and its CSV, the tag sheet)
 
 ## Capstone: Up Next
 
