@@ -204,7 +204,7 @@ def one(text, pattern, what):
 
 
 def inline_scripts(page):
-    for name in ("dialogs.js", "arena_draw.js"):
+    for name in ("dialogs.js", "controls.js", "arena_draw.js"):
         page = page.replace(
             f'<script src="{name}"></script>',
             f"<script>{shared_editor.inline_js(shared_editor.read(name))}"

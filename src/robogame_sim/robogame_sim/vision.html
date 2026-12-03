@@ -92,6 +92,7 @@
             margin: 8px 0 0; font-weight: 600; text-transform: uppercase;
             letter-spacing: .04em; }
   form .bar { grid-column: 1 / -1; margin-top: 6px; }
+  form#settings > div[id] { grid-column: 1 / -1; }
   form.map { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
   form.map label { display: flex; gap: 4px; align-items: center; }
   form.map input[type=number] { width: 64px; }
@@ -191,28 +192,18 @@
       <h2>Settings</h2>
       <form id="settings">
         <h3>Arena</h3>
-        <label for="arena_cm">Arena side, cm</label>
-        <input type="number" id="arena_cm" step="0.5">
-        <label for="corner_push">Corners pushed out, px</label>
-        <input type="number" id="corner_push" step="1">
+        <div id="arena_cm"></div>
+        <div id="corner_push"></div>
         <h3>Detector</h3>
-        <label for="thresh_min">Threshold window min, px</label>
-        <input type="number" id="thresh_min" step="2">
-        <label for="thresh_max">Threshold window max, px</label>
-        <input type="number" id="thresh_max" step="2">
-        <label for="thresh_step">Threshold window step, px</label>
-        <input type="number" id="thresh_step" step="1">
-        <label for="min_perimeter">Smallest tag, share of picture</label>
-        <input type="number" id="min_perimeter" step="0.005">
+        <div id="thresh_min"></div>
+        <div id="thresh_max"></div>
+        <div id="thresh_step"></div>
+        <div id="min_perimeter"></div>
         <h3>Camera</h3>
-        <label for="width">Width, px</label>
-        <input type="number" id="width" step="1">
-        <label for="height">Height, px</label>
-        <input type="number" id="height" step="1">
-        <label for="fps">Frames a second</label>
-        <input type="number" id="fps" step="1">
-        <label for="jpeg_quality">Picture quality, %</label>
-        <input type="number" id="jpeg_quality" step="5">
+        <div id="width"></div>
+        <div id="height"></div>
+        <div id="fps"></div>
+        <div id="jpeg_quality"></div>
         <h3>Drawn on the picture</h3>
         <label class="check"><input type="checkbox" id="draw_tags"> Tags</label>
         <label class="check"><input type="checkbox" id="draw_arena">
@@ -227,10 +218,30 @@
     </section>
   </aside>
 </main>
+<script src="controls.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
 const NUMBERS = ["arena_cm", "corner_push", "thresh_min", "thresh_max",
   "thresh_step", "min_perimeter", "width", "height", "fps", "jpeg_quality"];
+// Each setting a slider, as on the Scoring tab: drag it, or tap its
+// number to type it. [label, slider min, max, step, typed min, max, unit]
+const SLIDERS = {
+  arena_cm: ["Arena side", 50, 200, 0.5, 10, 1000, " cm"],
+  corner_push: ["Corners pushed out", -100, 150, 1, -400, 400, " px"],
+  thresh_min: ["Threshold window min", 3, 99, 2, 3, 99, " px"],
+  thresh_max: ["Threshold window max", 3, 199, 2, 3, 199, " px"],
+  thresh_step: ["Threshold window step", 1, 50, 1, 1, 50, " px"],
+  min_perimeter: ["Smallest tag, share of picture", 0.001, 0.2, 0.001, 0.001, 1, ""],
+  width: ["Width", 320, 1920, 16, 160, 3840, " px"],
+  height: ["Height", 240, 1080, 8, 120, 2160, " px"],
+  fps: ["Frames a second", 1, 60, 1, 1, 60, ""],
+  jpeg_quality: ["Picture quality", 10, 95, 5, 10, 95, " %"],
+};
+const controls = {};
+for (const [key, [label, min, max, step, typeMin, typeMax, unit]] of Object.entries(SLIDERS)) {
+  controls[key] = slider({ label, min, max, step, typeMin, typeMax, unit });
+  $(key).append(controls[key]);
+}
 const CHECKS = ["draw_tags", "draw_arena", "draw_grid"];
 const CORNERS = [1, 2, 3, 4];
 const OTHER = "other:";  // the Other choice, not a camera
@@ -261,7 +272,7 @@ async function call(path, body) {
 }
 
 function fillForm(settings) {
-  for (const key of NUMBERS) $(key).value = settings[key];
+  for (const key of NUMBERS) controls[key].set(settings[key]);
   for (const key of CHECKS) $(key).checked = settings[key];
   showSource(settings.source);
   formFilled = true;
@@ -578,7 +589,7 @@ $("refresh").addEventListener("click", findCameras);
 $("settings").addEventListener("submit", (event) => {
   event.preventDefault();
   const body = {};
-  for (const key of NUMBERS) body[key] = Number($(key).value);
+  for (const key of NUMBERS) body[key] = controls[key].value;
   for (const key of CHECKS) body[key] = $(key).checked;
   act("/api/vision", body);
 });

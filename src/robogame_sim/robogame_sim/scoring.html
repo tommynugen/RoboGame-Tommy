@@ -28,15 +28,16 @@
     color-scheme: dark;
   }
   * { box-sizing: border-box; }
+  html, body { height: 100%; }
   body {
     margin: 0; background: var(--bg); color: var(--ink);
     font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+    display: flex; flex-direction: column; overflow: hidden;
   }
   button, input, select {
     font: inherit; color: var(--ink); background: var(--bg);
     border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px;
   }
-  input[type="number"] { width: 74px; }
   button { cursor: pointer; }
   button:hover { border-color: var(--accent); }
   button:disabled { opacity: .45; cursor: default; }
@@ -45,110 +46,154 @@
     border-color: var(--accent); font-weight: 600;
   }
   button.danger:hover { background: var(--bad); color: #fff; border-color: var(--bad); }
-  button[aria-pressed="true"] { outline: 2px solid var(--chosen); }
+  button[aria-pressed="true"] { outline: 2px solid var(--chosen); background: var(--panel); }
   a { color: var(--accent); }
   .hidden { display: none !important; }
   .muted { color: var(--muted); }
   .bad { color: var(--bad); }
   .good { color: var(--good); }
   .warn { color: var(--warn); }
-  .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
   .spacer { flex: 1; }
 
-  /* The clock and match buttons, always on top. */
+  /* The clock and match buttons, along the top. */
   header {
-    position: sticky; top: 0; z-index: 5;
-    display: flex; flex-wrap: wrap; gap: 12px; align-items: center;
-    padding: 10px 20px; background: var(--panel);
-    border-bottom: 1px solid var(--line);
+    display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+    padding: 6px 14px; background: var(--panel);
+    border-bottom: 1px solid var(--line); flex: none;
   }
   #clock {
-    font: 700 44px/1 ui-monospace, "SF Mono", Menlo, monospace;
+    font: 700 36px/1 ui-monospace, "SF Mono", Menlo, monospace;
     font-variant-numeric: tabular-nums; min-width: 4.2ch;
   }
   #clock.warn { color: var(--warn); }
   #clock.bad { color: var(--bad); }
   #match-note { color: var(--muted); }
-  header button { padding: 8px 14px; }
+  header button, header select { padding: 6px 10px; }
+  #saved { font-size: 12px; }
   #banner {
-    margin: 0; padding: 8px 20px; background: #fff4e0; color: #5a3a00;
-    border-bottom: 1px solid #e0b060;
+    margin: 0; padding: 5px 14px; background: #fff4e0; color: #5a3a00;
+    border-bottom: 1px solid #e0b060; flex: none;
   }
+  #banner.info { background: #e6f0ff; color: #17305e; border-color: #9fbbe8; }
   @media (prefers-color-scheme: dark) {
     #banner { background: #3a2a0c; color: #f3d9a4; border-color: #6b4e17; }
+    #banner.info { background: #142a4a; color: #c8dcff; border-color: #2d4f86; }
   }
-  #banner button { margin-left: 8px; }
+  #banner button { margin-left: 8px; padding: 2px 10px; }
 
+  /* The camera fills the screen, the settings in a slim panel beside it. */
   main {
-    display: grid; grid-template-columns: minmax(0, 1fr) 380px;
-    gap: 20px; padding: 20px; max-width: 1600px; margin: 0 auto;
+    flex: 1; min-height: 0; display: grid;
+    grid-template-columns: minmax(0, 1fr) 330px;
   }
-  @media (max-width: 1000px) { main { grid-template-columns: 1fr; } }
-  section {
-    background: var(--panel); border: 1px solid var(--line);
-    border-radius: 10px; padding: 14px; margin-bottom: 20px;
+  #stage { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 8px; gap: 6px; }
+  #tools { flex: none; }
+  #tools button { padding: 4px 9px; }
+  #tools .sep { width: 1px; align-self: stretch; background: var(--line); margin: 0 2px; }
+  #feed {
+    position: relative; flex: 1; min-height: 0; background: var(--feed);
+    border-radius: 8px; overflow: hidden; display: grid; place-items: center;
   }
-  h2 { font-size: 15px; margin: 0; }
-  h3 { font-size: 13px; margin: 16px 0 6px; color: var(--muted); }
-  p { margin: 8px 0; }
-  table { width: 100%; border-collapse: collapse; font-size: 13px;
-          font-variant-numeric: tabular-nums; }
-  th, td { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--line); }
+  #frame { position: relative; }
+  #picture { display: block; width: 100%; height: 100%; user-select: none; -webkit-user-drag: none; }
+  #overlay, #labels { position: absolute; inset: 0; width: 100%; height: 100%; }
+  #overlay { touch-action: none; }
+  #overlay.place, #overlay.corners, #overlay.calibrate { cursor: crosshair; }
+  #overlay .zone { stroke-width: 2.5; vector-effect: non-scaling-stroke; cursor: move; }
+  #overlay .zone.tag { stroke-dasharray: 8 5; }
+  #overlay .zone.chosen { stroke: var(--chosen) !important; stroke-width: 3.5; }
+  #overlay .arena { fill: none; stroke: #4aa3ff; stroke-width: 2; vector-effect: non-scaling-stroke; pointer-events: none; }
+  #overlay .arena.tags { stroke-dasharray: 10 6; }
+  #overlay .arena.whole { stroke-opacity: .45; stroke-dasharray: 3 6; }
+  #overlay .corner { fill: #4aa3ff; stroke: #fff; stroke-width: 2; vector-effect: non-scaling-stroke; cursor: grab; }
+  #overlay .corner.hand { fill: #ff8a00; }
+  #overlay .corner-n { fill: #fff; font: 700 15px system-ui, sans-serif; text-anchor: middle; dominant-baseline: central; pointer-events: none; }
+  #overlay .handle { fill: #fff; stroke: var(--chosen); stroke-width: 2; vector-effect: non-scaling-stroke; cursor: nwse-resize; }
+  #overlay .turn { cursor: grab; }
+  #overlay .turn-line { stroke: var(--chosen); stroke-width: 1.5; vector-effect: non-scaling-stroke; pointer-events: none; }
+  #overlay .token { fill: none; stroke-width: 3; vector-effect: non-scaling-stroke; pointer-events: none; }
+  #overlay .token-back { fill: none; stroke: #000; stroke-width: 5.5; vector-effect: non-scaling-stroke; pointer-events: none; opacity: .7; }
+  #overlay .token.out { stroke-dasharray: 4 3; }
+  #overlay .preview { fill: rgba(54, 197, 240, .15); stroke: var(--chosen); stroke-width: 2; vector-effect: non-scaling-stroke; }
+  #overlay .clicked { fill: #ff8a00; stroke: #fff; stroke-width: 2; vector-effect: non-scaling-stroke; }
+  #labels { pointer-events: none; }
+  .label {
+    position: absolute; transform: translate(-50%, -100%); white-space: nowrap;
+    background: rgba(13, 17, 23, .78); color: #fff; border-radius: 6px;
+    padding: 2px 7px; font: 600 12px/1.5 system-ui, sans-serif;
+    display: flex; gap: 6px; align-items: center;
+  }
+  .label .chip { display: inline-flex; align-items: center; gap: 2px; font-variant-numeric: tabular-nums; }
+  .label .chip i { width: 10px; height: 10px; border-radius: 50%; display: inline-block; border: 1px solid rgba(255,255,255,.6); }
+  /* Counting by hand: a small card in the middle of each zone. */
+  .label.manual {
+    pointer-events: auto; padding: 4px 6px; transform: translate(-50%, -50%);
+    display: grid; grid-template-columns: auto auto; gap: 3px 8px; justify-items: center;
+  }
+  .label.manual > span:first-child { grid-column: 1 / -1; }
+  .label.manual:hover { z-index: 2; outline: 2px solid var(--chosen); }
+  .label.manual .chip button {
+    min-width: 26px; height: 26px; padding: 0; border-radius: 13px; border: 1px solid #fff4;
+    background: #fff2; color: #fff; font: 700 15px/1 system-ui, sans-serif;
+  }
+  .label.manual .chip b { min-width: 18px; text-align: center; }
+  #feed-note { color: #9aa3b2; max-width: 480px; text-align: center; padding: 16px; }
+  #mode-help { flex: none; margin: 0; min-height: 1.45em; font-size: 13px; }
+
+  /* The side panel: one page at a time, chosen along its top. */
+  #side {
+    background: var(--panel); border-left: 1px solid var(--line);
+    display: flex; flex-direction: column; min-height: 0;
+  }
+  #pages { display: flex; border-bottom: 1px solid var(--line); flex: none; }
+  #pages button {
+    flex: 1; border: 0; border-radius: 0; background: none; padding: 8px 2px;
+    font-size: 13px; color: var(--muted); border-bottom: 2px solid transparent;
+  }
+  #pages button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); font-weight: 600; }
+  .page { padding: 10px 12px; overflow: auto; flex: 1; min-height: 0; }
+  h2 { font-size: 14px; margin: 0 0 6px; }
+  h3 { font-size: 12px; margin: 12px 0 4px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  p { margin: 6px 0; }
+  .field { display: grid; grid-template-columns: 70px 1fr; gap: 6px; align-items: center; margin: 5px 0; }
+  .field > span { font-size: 12px; color: var(--muted); }
+  .field input, .field select { padding: 3px 6px; min-width: 0; width: 100%; }
+  .kinds { display: flex; flex-wrap: wrap; gap: 4px; }
+  .kinds button { padding: 2px 7px; font-size: 12px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 3px 4px; border-bottom: 1px solid var(--line); }
   th { color: var(--muted); font-weight: 500; }
   td.n, th.n { text-align: right; }
-  td input, td select { padding: 3px 6px; }
-  td input[type="text"] { width: 110px; }
   .dot {
     display: inline-block; width: 12px; height: 12px; border-radius: 50%;
     margin-right: 6px; vertical-align: -1px; border: 1px solid rgba(0,0,0,.25);
   }
-
-  /* The camera picture with the zones over it. */
-  #feed {
-    position: relative; margin-top: 12px; background: var(--feed);
-    border-radius: 8px; overflow: hidden; min-height: 240px;
-    display: grid; place-items: center;
-  }
-  #picture { display: block; width: 100%; height: auto; }
-  #overlay {
-    position: absolute; inset: 0; width: 100%; height: 100%;
-    touch-action: none;
-  }
-  #overlay.draw, #overlay.calibrate { cursor: crosshair; }
-  #overlay polygon {
-    fill: rgba(255, 212, 0, .08); stroke: var(--zone); stroke-width: 3;
-    vector-effect: non-scaling-stroke; cursor: move;
-  }
-  #overlay polygon.tag { stroke-dasharray: 8 5; cursor: not-allowed; }
-  #overlay polygon.chosen { stroke: var(--chosen); }
-  #overlay text {
-    fill: #fff; font: 600 22px system-ui, sans-serif; paint-order: stroke;
-    stroke: #000; stroke-width: 4px; pointer-events: none;
-  }
-  #overlay rect.preview {
-    fill: rgba(54, 197, 240, .15); stroke: var(--chosen); stroke-width: 2;
-    vector-effect: non-scaling-stroke;
-  }
-  #feed-note { color: #9aa3b2; max-width: 480px; text-align: center; padding: 16px; }
-  #mode-help { min-height: 1.45em; }
+  .colour { border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px; margin: 6px 0; }
+  .colour.open { border-color: var(--accent); }
+  .colour-head { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+  .colour-head .name { font-weight: 600; flex: 1; }
+  .colour-head .ctl { flex: 0 0 150px; margin: 0; }
+  form.bar input { flex: 1; min-width: 0; }
 
   /* The scoreboard. */
   .team {
-    display: grid; grid-template-columns: 1fr auto; gap: 4px 10px;
-    align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line);
+    display: grid; grid-template-columns: 1fr auto; gap: 2px 10px;
+    align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line);
   }
   .team:last-child { border-bottom: 0; }
-  .team .name { font-weight: 600; font-size: 16px; overflow-wrap: anywhere; }
-  .team .score {
-    font: 700 34px/1 ui-monospace, Menlo, monospace; text-align: right;
-    font-variant-numeric: tabular-nums;
-  }
-  .team .hand { grid-column: 1 / -1; display: flex; gap: 6px; align-items: center; }
-  .team .hand button { min-width: 44px; padding: 4px 8px; }
-  #checks li { margin: 4px 0; }
-  #checks li::marker { content: ""; }
-  #checks { padding-left: 0; list-style: none; }
-  #checks b { display: inline-block; min-width: 64px; }
+  .team .name { font-weight: 600; font-size: 15px; overflow-wrap: anywhere; }
+  .team .score { font: 700 28px/1 ui-monospace, Menlo, monospace; text-align: right; font-variant-numeric: tabular-nums; }
+  .team .hand { grid-column: 1 / -1; display: flex; gap: 4px; align-items: center; }
+  .team .hand button { min-width: 40px; padding: 2px 6px; }
+  #checks li { margin: 4px 0; font-size: 13px; }
+  #checks { padding-left: 0; list-style: none; margin: 0; }
+  #checks b { display: inline-block; min-width: 58px; }
+  #logs { padding-left: 18px; margin: 4px 0; font-size: 13px; }
+  #presets { list-style: none; padding: 0; margin: 4px 0; }
+  #presets li { display: flex; gap: 6px; align-items: center; padding: 2px 0; }
+  #presets li span { flex: 1; overflow-wrap: anywhere; }
+  #presets button { padding: 1px 8px; font-size: 12px; }
 
   /* The results at 0:00, over everything. */
   #results {
@@ -171,16 +216,24 @@
   #results li .final { font: 700 32px ui-monospace, Menlo, monospace; }
   #results small { font-size: 13px; color: var(--muted); display: block; }
 
-  /* Big screen: only the clock and the scores, for the room. */
-  body.big main > :first-child, body.big #side > :not(#board),
-  body.big #banner { display: none !important; }
-  body.big main { grid-template-columns: 1fr; max-width: 1100px; }
-  body.big #clock { font-size: 120px; margin: 0 auto; }
-  body.big header > :not(#clock):not(#big) { display: none; }
-  body.big .team .name { font-size: 40px; }
-  body.big .team .score { font-size: 80px; }
-  body.big .team .hand { display: none; }
-  body.big #board h2, body.big #add-team, body.big #signup { display: none; }
+  /* The scoreboard for a projector: the clock and the teams, full screen. */
+  #scoreboard {
+    position: fixed; inset: 0; z-index: 20; background: #0b0e14; color: #f2f4f8;
+    display: flex; flex-direction: column; align-items: center; padding: 3vh 4vw;
+  }
+  #board-clock { font: 700 18vh/1 ui-monospace, Menlo, monospace; font-variant-numeric: tabular-nums; }
+  #board-clock.warn { color: #ffb02e; }
+  #board-clock.bad { color: #ff5d5d; }
+  #board-note { font-size: 3vh; color: #9aa3b2; margin: 1vh 0 2vh; }
+  #board-teams { width: min(1200px, 100%); list-style: none; padding: 0; margin: 0; }
+  #board-teams li {
+    display: grid; grid-template-columns: 8vh 1fr auto; align-items: center; gap: 2vw;
+    padding: 1.2vh 1vw; border-bottom: 1px solid #ffffff22; font-size: 6vh;
+  }
+  #board-teams .place { color: #9aa3b2; font-weight: 700; }
+  #board-teams .first .place, #board-teams .first .pts { color: #5cc28a; }
+  #board-teams .pts { font: 700 9vh/1 ui-monospace, Menlo, monospace; font-variant-numeric: tabular-nums; }
+  #board-close { position: absolute; top: 12px; right: 12px; background: #ffffff14; color: #fff; border-color: #ffffff33; }
 </style>
 </head>
 <body>
@@ -191,107 +244,101 @@
   <button id="reset">Reset</button>
   <span id="match-note"></span>
   <span class="spacer"></span>
+  <button id="undo" title="Undo the last change (Ctrl+Z)">↶ Undo</button>
+  <button id="redo" title="Redo (Ctrl+Shift+Z)">↷ Redo</button>
+  <span id="saved" class="muted" title="Every change is saved at once, in match.json">Saved</span>
+  <select id="preset" aria-label="Load a preset" title="Load a saved arena set up"></select>
+  <button id="save-preset" title="Save the whole arena set up under a name">Save preset</button>
   <button id="ready" title="Camera on, tokens counted from it, scored by these settings">Get ready</button>
   <button id="test" title="Check the camera, tags, colours, scoring and timer">Self-test</button>
   <button id="show-results" class="hidden">Results</button>
-  <a id="sheet" href="/scoring/tags" target="_blank" rel="noopener">Tag sheet</a>
-  <button id="big" title="Only the clock and scores, full screen, for the room">Big screen</button>
+  <button id="big" title="The clock and scores, full screen, for a projector">Scoreboard</button>
 </header>
 <p id="banner" class="hidden"></p>
 <main>
-  <div>
-    <section>
-      <div class="bar">
-        <h2>Camera</h2>
-        <select id="camera" aria-label="Camera"></select>
-        <button id="cam-toggle">Camera on</button>
-        <span class="spacer"></span>
-        <span id="cam-note" class="muted"></span>
+  <div id="stage">
+    <div id="tools" class="bar" role="toolbar" aria-label="Place on the picture">
+      <button id="tool-corners" title="Click the arena's corners 1 to 4 on the picture, in order">Corners</button>
+      <span class="sep"></span>
+      <button data-add="zone" title="Then drag it out on the picture, or click to drop one">+ Zone</button>
+      <button data-add="base">+ Base</button>
+      <button data-add="double" title="Tokens here score its multiplier (2 at first)">+ 2x</button>
+      <button data-add="decoy" title="Looks like a zone; scores its multiplier (0 at first)">+ Decoy</button>
+      <button data-add="noscore" title="Tokens here score nothing, even inside a zone">+ No-score</button>
+      <span class="sep"></span>
+      <button id="reset-tags" title="Corners and tagged zones follow their AprilTags again">Reset to tags</button>
+      <button id="manual" aria-pressed="false" title="Stop the camera count and tap each zone's tokens up and down on the picture">Count by hand</button>
+      <span class="spacer"></span>
+      <select id="camera" aria-label="Camera"></select>
+      <button id="cam-toggle">Camera on</button>
+      <span id="cam-note" class="muted"></span>
+    </div>
+    <div id="feed">
+      <div id="frame" class="hidden">
+        <img id="picture" alt="The arena camera, live" draggable="false">
+        <svg id="overlay" aria-label="The arena, zones and tokens on the camera picture"></svg>
+        <div id="labels"></div>
       </div>
-      <div id="feed">
-        <img id="picture" alt="The arena camera, live" hidden>
-        <svg id="overlay" class="hidden" aria-label="Zones on the camera picture"></svg>
-        <p id="feed-note">The camera is off. Press Get ready, or Camera on.</p>
-      </div>
-      <p id="mode-help" class="muted">Drag a zone to move it. Draw a zone or
-        calibrate a colour from the tables below.</p>
-    </section>
-
-    <section id="test-card" class="hidden">
-      <div class="bar"><h2>Self-test</h2><span class="spacer"></span>
-        <span id="test-at" class="muted"></span></div>
-      <ul id="checks"></ul>
-    </section>
-
-    <section>
-      <div class="bar"><h2>Match settings</h2><span class="spacer"></span>
-        <span id="saved" class="muted">Saved in match.json</span></div>
-      <p class="bar">
-        <label>Match length <input id="length" placeholder="2:00" style="width: 80px"></label>
-        <span class="muted">mm:ss, or seconds. Takes effect at the next Reset if a match is on.</span>
-      </p>
-
-      <h3>Tokens: what each colour is worth</h3>
-      <table>
-        <thead><tr><th>Colour</th><th class="n">Value</th><th>Team</th><th>Colour range</th><th></th></tr></thead>
-        <tbody id="colours"></tbody>
-      </table>
-      <form id="add-colour" class="bar" style="margin-top: 8px">
-        <input id="new-colour" placeholder="New colour, e.g. purple" aria-label="New colour name">
-        <button>Add colour</button>
-      </form>
-
-      <h3>Zones: where tokens score, and how much</h3>
-      <table>
-        <thead><tr><th>Name</th><th>Kind</th><th class="n">×</th><th class="n">Tag</th><th>Team</th><th>Place</th><th></th></tr></thead>
-        <tbody id="zone-rows"></tbody>
-      </table>
-      <p class="bar"><button id="add-zone">Add zone</button>
-        <span class="muted">A zone with a tag follows it while the camera sees
-          it. Draw it once where it really is. Team: whose points its tokens
-          are (Everyone: all teams').</span></p>
-
-      <details>
-        <summary>More settings</summary>
-        <p class="bar">
-          <label>Token size, cm² <input id="min_area" type="number" step="0.5"> to
-            <input id="max_area" type="number" step="0.5"></label>
-          <label>Steady over <input id="smooth_frames" type="number" min="1" max="60"> frames</label>
-          <label>CSV row every <input id="log_seconds" type="number" min="0.2" max="60" step="0.1"> s</label>
-          <label>Printed tag <input id="tag_cm" type="number" min="2" max="30" step="0.5"> cm</label>
-        </p>
-      </details>
-      <p id="settings-note"></p>
-    </section>
+      <p id="feed-note">The camera is off. Press Get ready, or Camera on.</p>
+    </div>
+    <p id="mode-help" class="muted"></p>
   </div>
 
-  <div id="side">
-    <section id="board">
+  <aside id="side">
+    <nav id="pages" role="tablist">
+      <button role="tab" data-page="box" aria-selected="true">Box</button>
+      <button role="tab" data-page="colours">Colours</button>
+      <button role="tab" data-page="score">Score</button>
+      <button role="tab" data-page="match">Match</button>
+      <button role="tab" data-page="checks">Checks</button>
+    </nav>
+
+    <section class="page" id="page-box"></section>
+
+    <section class="page hidden" id="page-colours">
+      <h2>Tokens: what each colour is worth</h2>
+      <p class="muted">Open a colour, press Sample and click one of its tokens on the
+        picture; then tune its hue and tolerance until each token has a ring.</p>
+      <div id="colours"></div>
+      <form id="add-colour" class="bar">
+        <input id="new-colour" placeholder="New colour, e.g. purple" aria-label="New colour name">
+        <button>Add</button>
+      </form>
+    </section>
+
+    <section class="page hidden" id="page-score">
       <div class="bar"><h2>Score</h2><span class="spacer"></span>
         <span id="score-from" class="muted"></span></div>
       <div id="teams"></div>
-      <form id="add-team" class="bar" style="margin-top: 10px">
+      <form id="add-team" class="bar" style="margin-top: 8px">
         <input id="team-name" placeholder="Team name" aria-label="Team name" maxlength="24">
         <button>Add team</button>
       </form>
       <p id="signup" class="muted"></p>
-    </section>
-
-    <section>
-      <h2>Tokens in each zone</h2>
-      <table style="margin-top: 8px">
-        <thead id="live-head"></thead>
-        <tbody id="live"></tbody>
-      </table>
+      <h3>Tokens in each zone</h3>
+      <table><thead id="live-head"></thead><tbody id="live"></tbody></table>
       <p id="live-note" class="muted"></p>
     </section>
 
-    <section>
-      <h2>Match logs (CSV)</h2>
+    <section class="page hidden" id="page-match">
+      <h2>Match settings</h2>
+      <div id="match-sliders"></div>
+      <h3>Presets</h3>
+      <ul id="presets"></ul>
+      <p id="settings-note" class="muted"></p>
+    </section>
+
+    <section class="page hidden" id="page-checks">
+      <div class="bar"><h2>Self-test</h2><span class="spacer"></span>
+        <span id="test-at" class="muted"></span></div>
+      <ul id="checks"><li class="muted">Press Self-test to check the camera, colours, scoring and timer.</li></ul>
+      <h3>Match logs (CSV)</h3>
       <p id="log-now" class="muted"></p>
       <ul id="logs"></ul>
+      <p><a id="sheet" href="/scoring/tags" target="_blank" rel="noopener">Printable AprilTag sheet</a>
+        <span class="muted">(optional: zones and corners work without tags)</span></p>
     </section>
-  </div>
+  </aside>
 </main>
 
 <div id="results" class="hidden" role="dialog" aria-modal="true" aria-labelledby="results-title">
@@ -312,18 +359,36 @@
   </div>
 </div>
 
+<div id="scoreboard" class="hidden" role="dialog" aria-label="Scoreboard">
+  <button id="board-close">Close (Esc)</button>
+  <div id="board-clock">–:––</div>
+  <div id="board-note"></div>
+  <ol id="board-teams"></ol>
+</div>
+
 <script src="dialogs.js"></script>
+<script src="controls.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
 let state = null;
 let polledAt = 0;
 let streaming = false;
-// What a click or drag on the camera does: move zones, draw one, or
-// set a colour from a token.
-let mode = { kind: "move" };
+// What a click or drag on the camera does: select and drag (the arena's
+// corners, a box, its corner handles and turn knob), place the corners
+// 1 to 4, place a new box, or set a colour from a token.
+let mode = { kind: "select" };
 let drag = null;
-let seenResults = null;  // the results closed, by when they ended
+let chosen = null;      // the id of the box chosen on the picture
+let openColour = null;  // the colour opened on the Colours page
+let seenResults = null; // the results closed, by when they ended
 const SVG = "http://www.w3.org/2000/svg";
+const KIND_LOOK = {
+  zone: ["#ffd400", "rgba(255, 212, 0, .10)"],
+  base: ["#3fd0ff", "rgba(63, 208, 255, .10)"],
+  double: ["#6ee06e", "rgba(110, 224, 110, .14)"],
+  decoy: ["#c58cff", "rgba(197, 140, 255, .12)"],
+  noscore: ["#ff6b6b", "rgba(255, 107, 107, .16)"],
+};
 
 async function call(path, body) {
   const response = await fetch(path, body === undefined ? {} : {
@@ -341,11 +406,12 @@ function note(id, text, look) {
 }
 
 // Runs a change and shows the new state, or says what went wrong.
-async function act(path, body, noteId = "settings-note") {
+async function act(path, body, noteId = "mode-help") {
   try {
     const reply = await call(path, body);
     if (path.startsWith("/api/scoring")) take(reply);
     else await poll();
+    if (path.startsWith("/api/scoring/") && !/ready|test|team|count|manual/.test(path)) flashSaved();
     return true;
   } catch (error) {
     note(noteId, error.message, "bad");
@@ -353,10 +419,23 @@ async function act(path, body, noteId = "settings-note") {
   }
 }
 
+function flashSaved() {
+  note("saved", "Saved ✓", "good");
+  clearTimeout(flashSaved.timer);
+  flashSaved.timer = setTimeout(() => note("saved", "Saved", "muted"), 1500);
+}
+
 function el(tag, text, cls) {
   const node = document.createElement(tag);
   if (text !== undefined && text !== null) node.textContent = text;
   if (cls) node.className = cls;
+  return node;
+}
+
+function svgEl(tag, attrs = {}, cls) {
+  const node = document.createElementNS(SVG, tag);
+  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+  if (cls) node.setAttribute("class", cls);
   return node;
 }
 
@@ -370,22 +449,63 @@ function clock(seconds) {
   return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
 }
 
-// A colour's swatch from the middle of its hue range (OpenCV's 0 to 179).
-function swatch(c) {
-  let mid = c.hue_min <= c.hue_max ? (c.hue_min + c.hue_max) / 2
+function seconds(text) {
+  const parts = String(text).trim().split(":").map(Number);
+  if (parts.some((p) => !Number.isFinite(p))) return NaN;
+  return parts.length === 2 ? parts[0] * 60 + parts[1] : parts[0];
+}
+
+// A colour's look from the middle of its hue range (OpenCV's 0 to 179).
+function hueOf(c) {
+  return c.hue_min <= c.hue_max ? (c.hue_min + c.hue_max) / 2
     : ((c.hue_min + c.hue_max + 180) / 2) % 180;
+}
+function colourCss(c) { return `hsl(${hueOf(c) * 2}, 90%, 55%)`; }
+function swatch(c) {
   const dot = el("span", null, "dot");
-  dot.style.background = `hsl(${mid * 2}, 85%, 50%)`;
+  dot.style.background = colourCss(c);
   return dot;
 }
 
-// -- the camera picture and zones ---------------------------------------
+// -- geometry: px on the picture and cm on the arena ----------------------
 
-// cm on the arena to px on the picture, through the 3x3 matrix.
+// A point through a 3x3 perspective matrix.
 function project(m, x, y) {
   const w = m[2][0] * x + m[2][1] * y + m[2][2];
   return [(m[0][0] * x + m[0][1] * y + m[0][2]) / w,
           (m[1][0] * x + m[1][1] * y + m[1][2]) / w];
+}
+const toPx = (p) => project(state.to_px, p[0], p[1]);
+const toCm = (p) => project(state.to_cm, p[0], p[1]);
+
+// A box as the page edits it: middle, size and turn, in cm.
+function shape(box, angle) {
+  const [x0, y0, x1, y1] = box;
+  return { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, w: x1 - x0, h: y1 - y0,
+           a: angle ?? box[4] ?? 0 };
+}
+function boxOf(s) {
+  const r = (v) => Math.round(v * 10) / 10;
+  return [r(s.cx - s.w / 2), r(s.cy - s.h / 2), r(s.cx + s.w / 2), r(s.cy + s.h / 2)];
+}
+function turn([x, y], a) {
+  const c = Math.cos(a * Math.PI / 180), s = Math.sin(a * Math.PI / 180);
+  return [x * c - y * s, x * s + y * c];
+}
+// Top left, top right, bottom right, bottom left before the turn, in cm.
+function cornersOf(s) {
+  return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v]) => {
+    const [dx, dy] = turn([u * s.w / 2, v * s.h / 2], s.a);
+    return [s.cx + dx, s.cy + dy];
+  });
+}
+
+// A zone's shape now: dragged, else as counted (moved by its tag), else
+// as saved.
+function zoneShape(zone) {
+  if (drag && drag.id === zone.id && drag.shape) return drag.shape;
+  const live = state.live_zones[zone.id];
+  return live ? shape(live, live[4] ?? zone.angle) : shape(zone.box, zone.angle);
 }
 
 function pointer(event) {
@@ -394,149 +514,409 @@ function pointer(event) {
           (event.clientY - box.top) * state.frame[1] / box.height];
 }
 
+// How many picture px one css px is, for handles that look the same size.
+function pxScale() {
+  const box = $("overlay").getBoundingClientRect();
+  return box.width ? state.frame[0] / box.width : 1;
+}
+
+// -- the camera picture -----------------------------------------------------
+
+function fitFrame() {
+  if (!state || !state.frame) return;
+  const feed = $("feed").getBoundingClientRect();
+  const [w, h] = state.frame;
+  const scale = Math.min(feed.width / w, feed.height / h);
+  $("frame").style.width = `${Math.floor(w * scale)}px`;
+  $("frame").style.height = `${Math.floor(h * scale)}px`;
+}
+new ResizeObserver(() => { fitFrame(); if (state) paintOverlay(); }).observe($("feed"));
+
 function showFeed() {
   const on = state.camera.running;
   if (on && !streaming) {
-    $("picture").src = `/vision/stream.mjpg?t=${Date.now()}`;
+    $("picture").src = `/vision/stream.mjpg?clean=1&t=${Date.now()}`;
     streaming = true;
   } else if (!on && streaming) {
     $("picture").removeAttribute("src");
     streaming = false;
   }
-  $("picture").hidden = !on;
-  $("overlay").classList.toggle("hidden", !on || !state.frame || !state.to_px);
-  $("feed-note").hidden = on;
+  const ready = on && state.frame && state.to_px;
+  $("frame").classList.toggle("hidden", !ready);
+  $("feed-note").hidden = !!ready;
   $("feed-note").textContent = state.camera.error
     ? `The camera stopped: ${state.camera.error}`
     : !state.camera.opencv ? "OpenCV is not installed: sudo apt install python3-opencv"
+    : on ? "Waiting for the first picture…"
     : "The camera is off. Press Get ready, or Camera on.";
   $("cam-toggle").textContent = on ? "Camera off" : "Camera on";
-  const arena = { tags: "arena from the corner tags",
+  const arena = { "by hand": "corners placed by hand",
+                  tags: "corners from the tags",
                   "last seen": "a corner tag is hidden; arena kept",
-                  "whole picture": "corner tags not seen: whole picture is the arena" };
-  note("cam-note", on ? `${state.camera.fps || 0} fps, ${arena[state.arena_from] || ""}`
+                  "whole picture": "no corners yet: press Corners" };
+  note("cam-note", on ? `${state.camera.fps || 0} fps · ${arena[state.arena_from] || ""}`
     : "", state.arena_from === "whole picture" ? "warn" : "muted");
-  if (on && state.frame && state.to_px && !drag) paintZones();
+  if (ready) { fitFrame(); if (!drag) paintOverlay(); }
 }
 
-function paintZones() {
+// -- drawing on the picture ---------------------------------------------------
+
+function paintOverlay() {
+  if (!state || !state.frame || !state.to_px) return;
   const svg = $("overlay");
   svg.setAttribute("viewBox", `0 0 ${state.frame[0]} ${state.frame[1]}`);
   svg.setAttribute("preserveAspectRatio", "none");
-  svg.className.baseVal = mode.kind === "move" ? "" : mode.kind;
+  svg.setAttribute("class", mode.kind === "select" ? "" : mode.kind);
+  const k = pxScale();
   const shapes = [];
-  for (const zone of state.config.zones) {
-    const box = state.live_zones[zone.id] || zone.box;
-    const [x0, y0, x1, y1] = box;
-    const points = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
-      .map(([x, y]) => project(state.to_px, x, y));
-    const poly = document.createElementNS(SVG, "polygon");
-    poly.setAttribute("points", points.map((p) => p.join(",")).join(" "));
+  const labels = [];
+
+  // The zones, areas first as they are counted first: drawn under.
+  const zones = [...state.config.zones].sort((a, b) =>
+    (["zone", "base"].includes(a.kind) ? 0 : 1) - (["zone", "base"].includes(b.kind) ? 0 : 1));
+  for (const zone of zones) {
+    const s = zoneShape(zone);
+    const points = cornersOf(s).map(toPx);
+    const [stroke, fill] = KIND_LOOK[zone.kind] || KIND_LOOK.zone;
+    const poly = svgEl("polygon", { points: points.map((p) => p.join(",")).join(" "),
+                                    stroke, fill }, "zone");
     poly.dataset.id = zone.id;
-    const follows = zone.id in state.following;
-    poly.classList.toggle("tag", follows);
-    poly.classList.toggle("chosen", mode.kind === "draw" && mode.id === zone.id);
-    const title = document.createElementNS(SVG, "title");
-    title.textContent = follows ? `${zone.name} follows tag ${zone.tag}`
-      : `${zone.name}: drag to move`;
+    if (zone.id in state.following) poly.classList.add("tag");
+    if (chosen === zone.id) poly.classList.add("chosen");
+    const title = svgEl("title");
+    title.textContent = zone.id in state.following ? `${zone.name} follows tag ${zone.tag}; drag to place it by hand`
+      : `${zone.name}: click to choose, drag to move`;
     poly.append(title);
-    // At the zone's foot: the camera picture has its own label at the top.
-    const label = document.createElementNS(SVG, "text");
-    const left = Math.min(...points.map((p) => p[0]));
-    const bottom = Math.max(...points.map((p) => p[1]));
-    label.setAttribute("x", left + 6);
-    label.setAttribute("y", bottom - 8);
-    label.textContent = `${zone.name} ×${fmt(zone.multiplier)}`;
-    shapes.push(poly, label);
+    shapes.push(poly);
+    labels.push(zoneLabel(zone, points, k));
+  }
+
+  // The chosen box's corner handles and turn knob.
+  const zone = state.config.zones.find((z) => z.id === chosen);
+  if (zone && mode.kind === "select") {
+    const s = zoneShape(zone);
+    const corners = cornersOf(s).map(toPx);
+    corners.forEach((p, i) => {
+      const size = 11 * k;
+      const handle = svgEl("rect", { x: p[0] - size / 2, y: p[1] - size / 2, width: size, height: size }, "handle");
+      handle.dataset.handle = i;
+      shapes.push(handle);
+    });
+    const [tx, ty] = turn([0, -s.h / 2], s.a);
+    const top = toPx([s.cx + tx, s.cy + ty]);
+    const [kx, ky] = turn([0, -s.h / 2 - Math.max(6, s.h * 0.25)], s.a);
+    const knob = toPx([s.cx + kx, s.cy + ky]);
+    shapes.push(svgEl("line", { x1: top[0], y1: top[1], x2: knob[0], y2: knob[1] }, "turn-line"));
+    const turnKnob = svgEl("circle", { cx: knob[0], cy: knob[1], r: 8 * k }, "handle turn");
+    turnKnob.dataset.turn = "1";
+    const t = svgEl("title"); t.textContent = "Drag to turn the box";
+    turnKnob.append(t);
+    shapes.push(turnKnob);
+  }
+
+  // Each token found, ringed in its colour; dashed when in no zone.
+  if (state.to_px) {
+    for (const token of state.found) {
+      const c = state.config.colours[token.colour];
+      if (!c) continue;
+      const [x, y] = toPx([token.x_cm, token.y_cm]);
+      const [ex] = toPx([token.x_cm + 2.2, token.y_cm]);
+      const r = Math.max(8 * k, Math.abs(ex - x));
+      shapes.push(svgEl("circle", { cx: x, cy: y, r }, "token-back"));
+      const ring = svgEl("circle", { cx: x, cy: y, r, stroke: colourCss(c) }, "token" + (token.zone ? "" : " out"));
+      shapes.push(ring);
+    }
+  }
+
+  // The arena and its corners 1 to 4.
+  if (state.corner_px) {
+    const from = state.arena_from;
+    const pts = drag && drag.kind === "corner" ? drag.points : state.corner_px;
+    shapes.push(svgEl("polygon", { points: pts.map((p) => p.join(",")).join(" ") },
+                      "arena" + (from === "tags" || from === "last seen" ? " tags" : from === "whole picture" ? " whole" : "")));
+    if (mode.kind !== "corners") {
+      pts.forEach((p, i) => {
+        const dot = svgEl("circle", { cx: p[0], cy: p[1], r: 11 * k }, "corner" + (from === "by hand" ? " hand" : ""));
+        dot.dataset.corner = i;
+        const t = svgEl("title");
+        t.textContent = `Arena corner ${i + 1}: drag to place it by hand`;
+        dot.append(t);
+        const n = svgEl("text", { x: p[0], y: p[1] }, "corner-n");
+        n.style.fontSize = `${14 * k}px`;
+        n.textContent = i + 1;
+        shapes.push(dot, n);
+      });
+    }
+  }
+  if (mode.kind === "corners") {
+    mode.points.forEach((p, i) => {
+      shapes.push(svgEl("circle", { cx: p[0], cy: p[1], r: 10 * k }, "clicked"));
+      const n = svgEl("text", { x: p[0], y: p[1] }, "corner-n");
+      n.style.fontSize = `${14 * k}px`;
+      n.textContent = i + 1;
+      shapes.push(n);
+    });
   }
   svg.replaceChildren(...shapes);
+  // Only when they change: a label rebuilt under a finger loses its tap.
+  const key = labels.map((l) => l.outerHTML).join("");
+  if ($("labels").dataset.key !== key) {
+    $("labels").dataset.key = key;
+    $("labels").replaceChildren(...labels);
+  }
 }
+
+// A zone's name and counts, over its top edge; with + and − for each
+// colour while counting by hand.
+function zoneLabel(zone, points, k) {
+  const box = $("overlay").getBoundingClientRect();
+  const top = points.reduce((a, b) => (b[1] < a[1] ? b : a));
+  const cx = points.reduce((s, p) => s + p[0], 0) / 4;
+  const cy = points.reduce((s, p) => s + p[1], 0) / 4;
+  const label = el("div", null, "label" + (state.manual ? " manual" : ""));
+  label.style.left = `${(cx / state.frame[0]) * box.width}px`;
+  label.style.top = state.manual ? `${(cy / state.frame[1]) * box.height}px`
+    : `${Math.max(22, (top[1] / state.frame[1]) * box.height - 2)}px`;
+  label.append(el("span", `${zone.name} ×${fmt(zone.multiplier)}`));
+  const row = state.zones.find((z) => z.id === zone.id) || { counts: {} };
+  for (const [name, c] of Object.entries(state.config.colours)) {
+    const count = row.counts[name] || 0;
+    if (!state.manual && !count) continue;
+    const chip = el("span", null, "chip");
+    const dot = el("i");
+    dot.style.background = colourCss(c);
+    chip.title = `${name} in ${zone.name}`;
+    if (state.manual) {
+      const less = el("button", "−");
+      less.setAttribute("aria-label", `One less ${name} in ${zone.name}`);
+      less.addEventListener("click", () => tap(zone.id, name, -1));
+      const more = el("button", "+");
+      more.setAttribute("aria-label", `One more ${name} in ${zone.name}`);
+      more.addEventListener("click", () => tap(zone.id, name, 1));
+      chip.append(less, dot, el("b", count), more);
+    } else {
+      chip.append(dot, el("span", count));
+    }
+    label.append(chip);
+  }
+  if (!state.manual && row.points) label.append(el("span", `= ${fmt(row.points)}`));
+  return label;
+}
+
+function tap(zone, colour, delta) {
+  act("/api/scoring/count", { zone, colour, delta });
+}
+
+// -- what a click or drag on the picture does --------------------------------
 
 function setMode(next) {
   mode = next;
+  const kindName = next.kind === "place" ? state.kinds[next.add] : "";
   const help = {
-    move: "Drag a zone to move it. Draw a zone or calibrate a colour from the tables below.",
-    draw: `Drag out ${next.name} on the picture. Escape to stop.`,
+    select: state && state.arena_from === "whole picture"
+      ? "Start with Corners: click the arena's corners 1 to 4 on the picture. Then add zones."
+      : "Click a box to choose it; drag it, its corners or its knob. Drag the numbered corners to fine-tune the arena.",
+    corners: `Click arena corner ${(next.points || []).length + 1} of 4 ` +
+      `(${["1 bottom right", "2 top right", "3 top left", "4 bottom left"][(next.points || []).length]}, as the tag sheet names them). Escape to stop.`,
+    place: `Drag out the new ${kindName} on the picture, or click to drop one. Escape to stop.`,
     calibrate: `Click the middle of one ${next.colour} token on the picture. Escape to stop.`,
   };
-  note("mode-help", help[next.kind], next.kind === "move" ? "muted" : "warn");
-  if (state) { paintColours(true); paintZoneRows(true); showFeed(); }
+  note("mode-help", help[next.kind], next.kind === "select" ? "muted" : "warn");
+  $("tool-corners").setAttribute("aria-pressed", String(next.kind === "corners"));
+  for (const b of document.querySelectorAll("[data-add]")) {
+    b.setAttribute("aria-pressed", String(next.kind === "place" && next.add === b.dataset.add));
+  }
+  if (state) { paintOverlay(); paintColours(true); }
+}
+
+function needCamera() {
+  if (state && state.camera.running && state.frame && state.to_px) return true;
+  note("mode-help", "Turn the camera on first (Get ready or Camera on).", "bad");
+  return false;
+}
+
+$("tool-corners").addEventListener("click", () => {
+  if (mode.kind === "corners") return setMode({ kind: "select" });
+  if (needCamera()) setMode({ kind: "corners", points: [] });
+});
+for (const button of document.querySelectorAll("[data-add]")) {
+  button.addEventListener("click", () => {
+    if (mode.kind === "place" && mode.add === button.dataset.add) return setMode({ kind: "select" });
+    if (needCamera()) setMode({ kind: "place", add: button.dataset.add });
+  });
+}
+
+function choose(id) {
+  chosen = id;
+  if (id) showPage("box");
+  paintBox(true);
+  paintOverlay();
+}
+
+// A new box: the one in the new state that was not in the old.
+function newest(before) {
+  const added = state.config.zones.find((z) => !before.includes(z.id));
+  if (added) choose(added.id);
 }
 
 $("overlay").addEventListener("pointerdown", (event) => {
-  if (!state || !state.frame) return;
+  if (!state || !state.frame || event.button > 0) return;
   const at = pointer(event);
+  const target = event.target;
   if (mode.kind === "calibrate") {
     const colour = mode.colour;
-    setMode({ kind: "move" });
-    act("/api/scoring/calibrate", { colour, x: at[0], y: at[1] }, "mode-help")
-      .then((ok) => ok && note("mode-help", `${colour} set from that token.`, "good"));
+    setMode({ kind: "select" });
+    act("/api/scoring/calibrate", { colour, x: at[0], y: at[1] })
+      .then((ok) => ok && note("mode-help", `${colour} set from that token. Tune it with the sliders if some tokens have no ring.`, "good"));
     return;
   }
-  if (mode.kind === "draw") {
-    drag = { kind: "draw", from: at, to: at };
-  } else if (event.target.tagName === "polygon") {
-    const id = event.target.dataset.id;
-    if (id in state.following) {
-      note("mode-help", "That zone follows its tag, which the camera sees: move the tag, " +
-           "or clear the zone's tag to place it by hand.", "warn");
-      return;
-    }
-    drag = { kind: "move", id, from: at, to: at, shape: event.target };
-  } else return;
+  if (mode.kind === "corners") {
+    mode.points.push(at);
+    if (mode.points.length === 4) {
+      const points = mode.points;
+      setMode({ kind: "select" });
+      act("/api/scoring/corners", { points }).then((ok) => ok &&
+        note("mode-help", "Arena corners placed. Drag a numbered corner to fine-tune it; add zones next.", "good"));
+    } else setMode(mode);
+    return;
+  }
+  if (mode.kind === "place") {
+    drag = { kind: "place", from: at, to: at };
+  } else if (target.dataset.corner !== undefined) {
+    drag = { kind: "corner", index: Number(target.dataset.corner), from: at,
+             points: state.corner_px.map((p) => [...p]) };
+  } else if (target.dataset.handle !== undefined || target.dataset.turn) {
+    const zone = state.config.zones.find((z) => z.id === chosen);
+    const s = zoneShape(zone);
+    drag = { kind: target.dataset.turn ? "turn" : "resize", id: zone.id, from: at,
+             start: { ...s }, handle: Number(target.dataset.handle), shape: { ...s } };
+  } else if (target.classList.contains("zone")) {
+    const id = target.dataset.id;
+    if (chosen !== id) choose(id);
+    const zone = state.config.zones.find((z) => z.id === id);
+    const s = zoneShape(zone);
+    drag = { kind: "move", id, from: at, start: { ...s }, shape: { ...s } };
+  } else {
+    if (chosen) choose(null);
+    return;
+  }
+  drag.moved = false;
   $("overlay").setPointerCapture(event.pointerId);
   event.preventDefault();
 });
 
 $("overlay").addEventListener("pointermove", (event) => {
   if (!drag) return;
-  drag.to = pointer(event);
-  const [ax, ay] = drag.from, [bx, by] = drag.to;
-  if (drag.kind === "move") {
-    drag.shape.setAttribute("transform", `translate(${bx - ax} ${by - ay})`);
-  } else {
+  const at = pointer(event);
+  drag.to = at;
+  if (Math.hypot(at[0] - drag.from[0], at[1] - drag.from[1]) > 3 * pxScale()) drag.moved = true;
+  if (!drag.moved) return;
+  if (drag.kind === "place") {
     let rect = $("overlay").querySelector("rect.preview");
-    if (!rect) {
-      rect = document.createElementNS(SVG, "rect");
-      rect.classList.add("preview");
-      $("overlay").append(rect);
-    }
-    rect.setAttribute("x", Math.min(ax, bx));
-    rect.setAttribute("y", Math.min(ay, by));
-    rect.setAttribute("width", Math.abs(bx - ax));
-    rect.setAttribute("height", Math.abs(by - ay));
+    if (!rect) { rect = svgEl("rect", {}, "preview"); $("overlay").append(rect); }
+    const [ax, ay] = drag.from;
+    rect.setAttribute("x", Math.min(ax, at[0]));
+    rect.setAttribute("y", Math.min(ay, at[1]));
+    rect.setAttribute("width", Math.abs(at[0] - ax));
+    rect.setAttribute("height", Math.abs(at[1] - ay));
+    return;
   }
+  if (drag.kind === "corner") {
+    drag.points[drag.index] = at;
+  } else {
+    const p = toCm(at), s = drag.start;
+    if (drag.kind === "move") {
+      const q = toCm(drag.from);
+      drag.shape = { ...s, cx: s.cx + p[0] - q[0], cy: s.cy + p[1] - q[1] };
+    } else if (drag.kind === "resize") {
+      // The corner across from the one held stays put.
+      const across = cornersOf(s)[(drag.handle + 2) % 4];
+      let [dx, dy] = turn([p[0] - across[0], p[1] - across[1]], -s.a);
+      const sx = drag.handle === 1 || drag.handle === 2 ? 1 : -1;
+      const sy = drag.handle >= 2 ? 1 : -1;
+      const w = Math.max(2, dx * sx), h = Math.max(2, dy * sy);
+      const [mx, my] = turn([(w / 2) * sx, (h / 2) * sy], s.a);
+      drag.shape = { ...s, w, h, cx: across[0] + mx, cy: across[1] + my };
+    } else if (drag.kind === "turn") {
+      let a = Math.atan2(p[1] - s.cy, p[0] - s.cx) * 180 / Math.PI + 90;
+      a = ((a + 540) % 360) - 180;
+      for (const snap of [-180, -90, 0, 90, 180]) if (Math.abs(a - snap) < 4) a = snap;
+      drag.shape = { ...s, a: Math.round(a) };
+    }
+    paintBox();
+  }
+  paintOverlay();
 });
 
 $("overlay").addEventListener("pointerup", async () => {
   if (!drag) return;
   const done = drag;
-  drag = null;
-  const moved = Math.hypot(done.to[0] - done.from[0], done.to[1] - done.from[1]);
-  if (done.kind === "move") {
-    if (moved > 2) {
-      await act("/api/scoring/zone/move", { id: done.id, from: done.from, to: done.to }, "mode-help");
+  if (done.kind === "place") {
+    drag = null;
+    const add = mode.add;
+    const before = state.config.zones.map((z) => z.id);
+    setMode({ kind: "select" });
+    let ok;
+    if (done.moved) {
+      ok = await act("/api/scoring/zone/draw", { kind: add, from: done.from, to: done.to });
+    } else {
+      const [x, y] = toCm(done.from);
+      const size = add === "base" ? 25 : 20;
+      ok = await act("/api/scoring/zone", { kind: add, box: boxOf({ cx: x, cy: y, w: size, h: size }) });
     }
-  } else {
-    const id = mode.id;
-    setMode({ kind: "move" });
-    if (await act("/api/scoring/zone/draw", { id, from: done.from, to: done.to }, "mode-help")) {
-      note("mode-help", "Zone drawn.", "good");
+    if (ok) {
+      newest(before);
+      note("mode-help", "Placed. Drag it, its corners or its knob; set its multiplier on the Box page.", "good");
     }
+    return;
   }
-  paintZones();
+  if (!done.moved) { drag = null; paintOverlay(); return; }
+  if (done.kind === "corner") {
+    await act("/api/scoring/corners", { points: done.points });
+  } else {
+    await act("/api/scoring/zone", { id: done.id, box: boxOf(done.shape), angle: done.shape.a, hand: true });
+  }
+  drag = null;
+  paintOverlay();
+  paintBox(true);
 });
 
 document.addEventListener("keydown", (event) => {
   if (typeof dialogOpen === "function" && dialogOpen()) return;
+  const typing = ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName);
   if (event.key === "Escape") {
-    if (document.body.classList.contains("big")) bigScreen(false);
+    if (!$("scoreboard").classList.contains("hidden")) bigScreen(false);
     else if (!$("results").classList.contains("hidden")) closeResults();
-    else if (mode.kind !== "move") setMode({ kind: "move" });
+    else if (mode.kind !== "select") setMode({ kind: "select" });
+    else if (chosen) choose(null);
+    return;
+  }
+  if (typing) return;
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") {
+    event.preventDefault();
+    act(event.shiftKey ? "/api/scoring/redo" : "/api/scoring/undo", {});
+  } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "y") {
+    event.preventDefault();
+    act("/api/scoring/redo", {});
+  } else if ((event.key === "Delete" || event.key === "Backspace") && chosen) {
+    event.preventDefault();
+    removeChosen();
   }
 });
 
-// -- settings tables ------------------------------------------------------
+// -- the side panel's pages -------------------------------------------------
+
+function showPage(name) {
+  for (const b of document.querySelectorAll("#pages button")) {
+    b.setAttribute("aria-selected", String(b.dataset.page === name));
+  }
+  for (const page of document.querySelectorAll(".page")) {
+    page.classList.toggle("hidden", page.id !== `page-${name}`);
+  }
+}
+for (const b of document.querySelectorAll("#pages button")) {
+  b.addEventListener("click", () => showPage(b.dataset.page));
+}
 
 function teamSelect(value, onChange, label) {
   const select = el("select");
@@ -555,140 +935,203 @@ function teamSelect(value, onChange, label) {
   return select;
 }
 
-function numberInput(value, onChange, label, step = "any") {
-  const input = el("input");
-  input.type = "number";
-  input.step = step;
-  input.value = value;
-  input.setAttribute("aria-label", label);
-  input.addEventListener("change", () => onChange(input.value));
-  return input;
+function field(label, control) {
+  const row = el("label", null, "field");
+  row.append(el("span", label), control);
+  return row;
 }
 
-function cell(...children) {
-  const td = el("td");
-  td.append(...children);
-  return td;
+// -- the Box page: the chosen box's settings -----------------------------------
+
+let boxControls = null;
+
+function sendZone(id, change) {
+  return act("/api/scoring/zone", Object.assign({ id }, change));
 }
 
-function holding(table) {
-  return table.contains(document.activeElement)
-    && ["INPUT", "SELECT"].includes(document.activeElement.tagName);
+async function removeChosen() {
+  const zone = state.config.zones.find((z) => z.id === chosen);
+  if (!zone) return;
+  if (await askYes(`Remove ${zone.name}? (Undo brings it back.)`, "Remove", true)) {
+    chosen = null;
+    act("/api/scoring/zone/remove", { id: zone.id });
+  }
 }
+
+function paintBox(force) {
+  const page = $("page-box");
+  const zone = state.config.zones.find((z) => z.id === chosen);
+  const key = JSON.stringify([chosen, zone && [zone.name, zone.kind, zone.tag, zone.team, zone.hand],
+                              state.teams.map((t) => t.name), zone && zone.id in state.following]);
+  if (!zone) {
+    const none = JSON.stringify(state.config.zones.map((z) => [z.id, z.name, z.kind, z.multiplier]));
+    if (!force && page.dataset.key === none) return;
+    page.dataset.key = none;
+    boxControls = null;
+    const list = el("ul");
+    list.style.paddingLeft = "18px";
+    for (const z of state.config.zones) {
+      const li = el("li");
+      const a = el("a", `${z.name}`);
+      a.href = "#";
+      a.addEventListener("click", (e) => { e.preventDefault(); choose(z.id); });
+      li.append(a, el("span", ` ${state.kinds[z.kind]}, ×${fmt(z.multiplier)}`, "muted"));
+      list.append(li);
+    }
+    page.replaceChildren(
+      el("h2", "Arena set up"),
+      el("p", "1. Press Corners and click the arena's corners 1 to 4 on the picture (tags are not needed). " +
+              "2. Drag the boxes onto zones 1 to 3 and the bases, or add more with + Zone, + Base, + 2x, + Decoy, + No-score. " +
+              "3. Click a box to set its multiplier, team and turn here.", "muted"),
+      el("h3", "Boxes"), list);
+    return;
+  }
+  if (!force && page.dataset.key === key && boxControls) {
+    const s = zoneShape(zone);
+    boxControls.mult.set(zone.multiplier);
+    boxControls.turn.set(Math.round(s.a));
+    boxControls.w.set(Math.round(s.w * 10) / 10);
+    boxControls.h.set(Math.round(s.h * 10) / 10);
+    return;
+  }
+  page.dataset.key = key;
+  const s = zoneShape(zone);
+  const name = el("input");
+  name.value = zone.name;
+  name.maxLength = 24;
+  name.setAttribute("aria-label", "Name");
+  name.addEventListener("change", () => sendZone(zone.id, { name: name.value }));
+  const kinds = el("div", null, "kinds");
+  for (const [kind, label] of Object.entries(state.kinds)) {
+    const b = el("button", label);
+    b.type = "button";
+    b.setAttribute("aria-pressed", String(zone.kind === kind));
+    b.addEventListener("click", () => sendZone(zone.id, { kind }));
+    kinds.append(b);
+  }
+  const live = throttle((change) => sendZone(zone.id, change), 300);
+  const geometry = (part) => (v) => {
+    const now = { ...zoneShape(zone), [part]: v };
+    live({ box: boxOf(now), angle: now.a, hand: true });
+  };
+  boxControls = {
+    mult: slider({ label: "Multiplier: points are count × value × this", min: -5, max: 10, step: 0.5,
+                   typeMin: -100, typeMax: 100, value: zone.multiplier, unit: "×",
+                   onInput: (v) => live({ multiplier: v }), onChange: (v) => sendZone(zone.id, { multiplier: v }) }),
+    turn: slider({ label: "Turn", min: -180, max: 180, step: 1, value: Math.round(s.a), unit: "°",
+                   onInput: geometry("a"), onChange: geometry("a") }),
+    w: slider({ label: "Width", min: 2, max: Math.round(state.arena_cm), step: 0.5,
+                typeMax: 1000, value: Math.round(s.w * 10) / 10, unit: " cm",
+                onInput: geometry("w"), onChange: geometry("w") }),
+    h: slider({ label: "Height", min: 2, max: Math.round(state.arena_cm), step: 0.5,
+                typeMax: 1000, value: Math.round(s.h * 10) / 10, unit: " cm",
+                onInput: geometry("h"), onChange: geometry("h") }),
+  };
+  const tag = el("input");
+  tag.type = "number";
+  tag.min = 0;
+  tag.placeholder = "none";
+  tag.value = zone.tag ?? "";
+  tag.setAttribute("aria-label", "AprilTag");
+  tag.addEventListener("change", () => sendZone(zone.id, { tag: tag.value === "" ? null : tag.value }));
+  const follows = zone.id in state.following;
+  const place = zone.tag === null ? "Placed by hand (no tag)."
+    : zone.hand ? `Placed by hand; tag ${zone.tag} ignored until Reset to tags.`
+    : follows ? `Follows tag ${zone.tag}, seen now. Drag it to place it by hand.`
+    : `Tag ${zone.tag} not seen: stays where it is.`;
+  const remove = el("button", "Remove", "danger");
+  remove.addEventListener("click", removeChosen);
+  const done = el("button", "Done");
+  done.addEventListener("click", () => choose(null));
+  const tools = el("p", null, "bar");
+  tools.append(done, el("span", null, "spacer"), remove);
+  page.replaceChildren(
+    el("h2", `${state.kinds[zone.kind]}: ${zone.name}`),
+    field("Name", name), field("Kind", kinds),
+    boxControls.mult,
+    field("Team", teamSelect(zone.team, (t) => sendZone(zone.id, { team: t }), "Team")),
+    boxControls.turn, boxControls.w, boxControls.h,
+    field("Tag", tag),
+    el("p", place, follows ? "good" : "muted"),
+    tools);
+}
+
+// -- the Colours page --------------------------------------------------------
+
+// Hue (middle) and tolerance (half its width) from a colour's ranges.
+function hueTol(c) {
+  const width = c.hue_min <= c.hue_max ? c.hue_max - c.hue_min : c.hue_max + 180 - c.hue_min;
+  return [Math.round(hueOf(c)), Math.max(1, Math.round(width / 2))];
+}
+
+let colourControls = {};
 
 function paintColours(force) {
-  const table = $("colours");
-  const key = JSON.stringify([state.config.colours, state.teams.map((t) => t.name), mode]);
-  if (!force && (table.dataset.key === key || holding(table))) return;
-  table.dataset.key = key;
-  const rows = Object.entries(state.config.colours).map(([name, c]) => {
-    const tr = el("tr");
-    const first = cell(swatch(c), name);
-    const value = numberInput(c.value, (v) => act("/api/scoring/colour", { name, value: v }),
-                              `${name} value`);
-    const team = teamSelect(c.team, (t) => act("/api/scoring/colour", { name, team: t }),
-                            `${name} team`);
-    const range = c.hue_min <= c.hue_max ? `hue ${c.hue_min}–${c.hue_max}`
-      : `hue ${c.hue_min}–179, 0–${c.hue_max}`;
-    const cal = el("button", "Calibrate");
-    cal.title = `Then click one ${name} token on the camera picture`;
-    cal.setAttribute("aria-pressed", String(mode.kind === "calibrate" && mode.colour === name));
-    cal.addEventListener("click", () => {
-      if (!state.camera.running) {
-        note("settings-note", "Turn the camera on first (Get ready).", "bad");
-        return;
+  const box = $("colours");
+  const key = JSON.stringify([Object.keys(state.config.colours), openColour, mode,
+                              state.teams.map((t) => t.name),
+                              Object.values(state.config.colours).map((c) => c.team)]);
+  if (!force && box.dataset.key === key) {
+    for (const [name, c] of Object.entries(state.config.colours)) {
+      const ctl = colourControls[name];
+      if (!ctl) continue;
+      ctl.value.set(c.value);
+      if (ctl.hue) {
+        const [hue, tol] = hueTol(c);
+        ctl.hue.set(hue); ctl.tol.set(tol); ctl.sat.set(c.sat_min); ctl.val.set(c.val_min);
       }
-      setMode({ kind: "calibrate", colour: name });
-      $("feed").scrollIntoView({ block: "nearest", behavior: "smooth" });
-    });
-    const remove = el("button", "Remove", "danger");
-    remove.addEventListener("click", async () => {
-      if (await askYes(`Stop counting ${name} tokens?`, "Remove", true)) {
-        act("/api/scoring/colour/remove", { name });
-      }
-    });
-    const tools = cell(cal, " ", remove);
-    tools.style.whiteSpace = "nowrap";
-    tr.append(first, cell(value), cell(team),
-              cell(el("span", `${range}, sat ≥ ${c.sat_min}, value ≥ ${c.val_min}`, "muted")),
-              tools);
-    tr.children[1].className = "n";
-    return tr;
-  });
-  table.replaceChildren(...rows);
-}
-
-function paintZoneRows(force) {
-  const table = $("zone-rows");
-  const key = JSON.stringify([state.config.zones, state.teams.map((t) => t.name),
-                              state.following, mode]);
-  if (!force && (table.dataset.key === key || holding(table))) return;
-  table.dataset.key = key;
-  const rows = state.config.zones.map((zone) => {
-    const tr = el("tr");
-    const send = (field, value) => act("/api/scoring/zone", { id: zone.id, [field]: value });
-    const name = el("input");
-    name.type = "text";
-    name.value = zone.name;
-    name.setAttribute("aria-label", "Zone name");
-    name.addEventListener("change", () => send("name", name.value));
-    const kind = el("select");
-    kind.setAttribute("aria-label", `${zone.name} kind`);
-    for (const k of ["zone", "base"]) kind.append(el("option", k));
-    kind.value = zone.kind;
-    kind.addEventListener("change", () => send("kind", kind.value));
-    const mult = numberInput(zone.multiplier, (v) => send("multiplier", v),
-                             `${zone.name} multiplier`);
-    const tag = numberInput(zone.tag ?? "", (v) => send("tag", v === "" ? null : v),
-                            `${zone.name} tag`, "1");
-    tag.min = 0;
-    tag.placeholder = "none";
-    const team = teamSelect(zone.team, (t) => send("team", t), `${zone.name} team`);
-    const place = zone.id in state.following ? `follows tag ${zone.tag}`
-      : zone.tag !== null && state.camera.running ? `tag ${zone.tag} not seen: as drawn`
-      : "as drawn";
-    const draw = el("button", "Draw");
-    draw.title = "Then drag it out on the camera picture";
-    draw.setAttribute("aria-pressed", String(mode.kind === "draw" && mode.id === zone.id));
-    draw.addEventListener("click", () => {
-      if (!state.camera.running) {
-        note("settings-note", "Turn the camera on first (Get ready).", "bad");
-        return;
-      }
-      setMode({ kind: "draw", id: zone.id, name: zone.name });
-      $("feed").scrollIntoView({ block: "nearest", behavior: "smooth" });
-    });
-    const remove = el("button", "Remove", "danger");
-    remove.addEventListener("click", async () => {
-      if (await askYes(`Remove ${zone.name}?`, "Remove", true)) {
-        act("/api/scoring/zone/remove", { id: zone.id });
-      }
-    });
-    const tools = cell(draw, " ", remove);
-    tools.style.whiteSpace = "nowrap";
-    tr.append(cell(name), cell(kind), cell(mult), cell(tag), cell(team),
-              cell(el("span", place, zone.id in state.following ? "good" : "muted")), tools);
-    tr.children[2].className = "n";
-    tr.children[3].className = "n";
-    return tr;
-  });
-  table.replaceChildren(...rows);
-}
-
-const MORE = ["min_area", "max_area", "smooth_frames", "log_seconds", "tag_cm"];
-for (const key of MORE) {
-  $(key).addEventListener("change", () => act("/api/scoring/settings", { [key]: $(key).value }));
-}
-$("length").addEventListener("change", () =>
-  act("/api/scoring/settings", { match_seconds: $("length").value }));
-
-function paintSettings() {
-  if (document.activeElement !== $("length")) $("length").value = clock(state.config.match_seconds);
-  for (const key of MORE) {
-    if (document.activeElement !== $(key)) $(key).value = state.config[key];
+      ctl.dot.style.background = colourCss(c);
+    }
+    return;
   }
-  paintColours();
-  paintZoneRows();
+  box.dataset.key = key;
+  colourControls = {};
+  const cards = Object.entries(state.config.colours).map(([name, c]) => {
+    const card = el("div", null, "colour" + (openColour === name ? " open" : ""));
+    const head = el("div", null, "colour-head");
+    const dot = swatch(c);
+    const send = (change) => act("/api/scoring/colour", Object.assign({ name }, change));
+    const liveSend = throttle(send, 300);
+    const value = slider({ label: `${name} value`, compact: true, min: -5, max: 10, step: 1,
+                           typeMin: -1000, typeMax: 1000, value: c.value, unit: " pt",
+                           onChange: (v) => send({ value: v }) });
+    value.addEventListener("click", (e) => e.stopPropagation());
+    head.append(dot, el("span", name, "name"), value);
+    head.addEventListener("click", () => { openColour = openColour === name ? null : name; paintColours(true); });
+    card.append(head);
+    colourControls[name] = { value, dot };
+    if (openColour === name) {
+      const sample = el("button", "Sample from picture", "primary");
+      sample.setAttribute("aria-pressed", String(mode.kind === "calibrate" && mode.colour === name));
+      sample.addEventListener("click", () => {
+        if (needCamera()) setMode({ kind: "calibrate", colour: name });
+      });
+      const [hue, tol] = hueTol(c);
+      const ctl = colourControls[name];
+      const ranges = () => {
+        const h = ctl.hue.value, t = ctl.tol.value;
+        return { hue_min: ((h - t) % 180 + 180) % 180, hue_max: (h + t) % 180,
+                 sat_min: ctl.sat.value, val_min: ctl.val.value };
+      };
+      const tune = () => liveSend(ranges());
+      ctl.hue = slider({ label: "Hue (0 to 179)", min: 0, max: 179, step: 1, value: hue, onInput: tune, onChange: tune });
+      ctl.tol = slider({ label: "Tolerance: hues either side", min: 1, max: 60, step: 1, value: tol, onInput: tune, onChange: tune });
+      ctl.sat = slider({ label: "Least saturation (greys under it are left out)", min: 0, max: 255, step: 1, value: c.sat_min, onInput: tune, onChange: tune });
+      ctl.val = slider({ label: "Least brightness (shadows under it are left out)", min: 0, max: 255, step: 1, value: c.val_min, onInput: tune, onChange: tune });
+      const remove = el("button", "Remove", "danger");
+      remove.addEventListener("click", async () => {
+        if (await askYes(`Stop counting ${name} tokens? (Undo brings it back.)`, "Remove", true)) {
+          act("/api/scoring/colour/remove", { name });
+        }
+      });
+      const tools = el("p", null, "bar");
+      tools.append(sample, el("span", null, "spacer"), remove);
+      card.append(tools, ctl.hue, ctl.tol, ctl.sat, ctl.val,
+                  field("Team", teamSelect(c.team, (t) => send({ team: t }), `${name} team`)));
+    }
+    return card;
+  });
+  box.replaceChildren(...cards);
 }
 
 $("add-colour").addEventListener("submit", async (event) => {
@@ -697,17 +1140,94 @@ $("add-colour").addEventListener("submit", async (event) => {
   if (!name) return;
   if (await act("/api/scoring/colour", { name })) {
     $("new-colour").value = "";
-    note("settings-note", `${name} added. Press its Calibrate, then click a ${name} token.`, "good");
+    openColour = name;
+    paintColours(true);
+    if (state.camera.running) setMode({ kind: "calibrate", colour: name });
   }
 });
 
-$("add-zone").addEventListener("click", async () => {
-  const name = await askText("Name the new zone", `Zone ${state.config.zones.length + 1}`, "Add");
-  if (!name) return;
-  if (await act("/api/scoring/zone", { name })) {
-    const zone = state.config.zones[state.config.zones.length - 1];
-    if (state.camera.running) setMode({ kind: "draw", id: zone.id, name: zone.name });
+// -- the Match page ----------------------------------------------------------
+
+let matchControls = null;
+
+function paintMatch() {
+  const c = state.config;
+  if (!matchControls) {
+    const send = (key) => (v) => act("/api/scoring/settings", { [key]: v }, "settings-note");
+    matchControls = {
+      match_seconds: slider({ label: "Match length (takes effect at the next Reset if a match is on)",
+                              min: 30, max: 600, step: 15, typeMin: 10, typeMax: 3600,
+                              value: c.match_seconds, format: clock, parse: seconds,
+                              onChange: send("match_seconds") }),
+      min_area: slider({ label: "Smallest token, cm²", min: 0.5, max: 20, step: 0.5, typeMin: 0.1, typeMax: 1000,
+                         value: c.min_area, unit: " cm²", onChange: send("min_area") }),
+      max_area: slider({ label: "Largest token, cm²", min: 5, max: 100, step: 1, typeMin: 0.1, typeMax: 1000,
+                         value: c.max_area, unit: " cm²", onChange: send("max_area") }),
+      smooth_frames: slider({ label: "Steady counts over (frames)", min: 1, max: 30, step: 1, typeMax: 60,
+                              value: c.smooth_frames, onChange: send("smooth_frames") }),
+      log_seconds: slider({ label: "CSV row every", min: 0.2, max: 10, step: 0.1, typeMax: 60,
+                            value: c.log_seconds, unit: " s", onChange: send("log_seconds") }),
+      tag_cm: slider({ label: "Printed tag size", min: 2, max: 30, step: 0.5,
+                       value: c.tag_cm, unit: " cm", onChange: send("tag_cm") }),
+    };
+    $("match-sliders").replaceChildren(...Object.values(matchControls));
   }
+  for (const [key, ctl] of Object.entries(matchControls)) ctl.set(c[key]);
+  const key = JSON.stringify([state.presets, state.preset]);
+  if ($("presets").dataset.key !== key) {
+    $("presets").dataset.key = key;
+    const items = state.presets.map((name) => {
+      const li = el("li");
+      const load = el("button", "Load");
+      load.addEventListener("click", () => loadPreset(name));
+      const remove = el("button", "Remove", "danger");
+      remove.addEventListener("click", async () => {
+        if (await askYes(`Remove preset ${name}?`, "Remove", true)) {
+          act("/api/scoring/preset/remove", { name }, "settings-note");
+        }
+      });
+      li.append(el("span", name + (name === state.preset ? " (in use)" : "")), load, remove);
+      return li;
+    });
+    if (!items.length) items.push(el("li", "None yet: Save preset (at the top) keeps the whole arena set up.", "muted"));
+    $("presets").replaceChildren(...items);
+    const select = $("preset");
+    const first = el("option", state.presets.length ? "Load preset…" : "No presets");
+    first.value = "";
+    select.replaceChildren(first, ...state.presets.map((name) => {
+      const o = el("option", name);
+      o.value = name;
+      return o;
+    }));
+  }
+  $("preset").value = "";
+}
+
+async function loadPreset(name) {
+  if (await act("/api/scoring/preset/load", { name }, "settings-note")) {
+    chosen = null;
+    paintBox(true);
+    note("mode-help", `Preset ${name} loaded. Undo goes back.`, "good");
+  }
+}
+$("preset").addEventListener("change", () => { if ($("preset").value) loadPreset($("preset").value); });
+$("save-preset").addEventListener("click", async () => {
+  const name = await askText("Save the whole arena set up (corners, boxes, colours, values) as",
+                             state.preset || "Arena 1", "Save");
+  if (name && await act("/api/scoring/preset/save", { name })) note("mode-help", `Preset ${name} saved.`, "good");
+});
+$("undo").addEventListener("click", () => act("/api/scoring/undo", {}));
+$("redo").addEventListener("click", () => act("/api/scoring/redo", {}));
+$("reset-tags").addEventListener("click", async () => {
+  if (await askYes("Use the AprilTags again for the arena's corners and the tagged zones? " +
+                   "What was placed by hand for them goes (Undo brings it back).", "Reset to tags")) {
+    act("/api/scoring/reset_tags", {});
+  }
+});
+$("manual").addEventListener("click", () => {
+  act("/api/scoring/manual", { on: !state.manual }).then((ok) => ok && note("mode-help", state.manual
+    ? "Counting by hand: tap + and − beside each colour on the picture. The camera count is off."
+    : "Counting from the camera again.", "good"));
 });
 
 // -- the scoreboard -------------------------------------------------------
@@ -737,7 +1257,7 @@ function paintBoard() {
   const frozen = state.timer.state === "finished";
   note("score-from", frozen ? (state.timer.counts_unlocked ? "unlocked to fix" : "frozen at 0:00")
     : state.ruleset !== "Zones" ? `ruleset ${state.ruleset}`
-    : state.counts_from === "camera" ? "live from the camera" : "counts typed by hand",
+    : state.counts_from === "camera" ? "live from the camera" : "counts by hand",
     frozen ? "warn" : "muted");
   $("signup").textContent = `Phones sign up at ${state.signup}`;
 }
@@ -759,7 +1279,7 @@ function zoneTable(head, body, zones) {
     th.title = c;
     tr.append(th);
   }
-  tr.append(el("th", "Points", "n"));
+  tr.append(el("th", "Pts", "n"));
   head.replaceChildren(tr);
   body.replaceChildren(...zones.map((zone) => {
     const row = el("tr");
@@ -772,10 +1292,11 @@ function zoneTable(head, body, zones) {
 
 function paintLive() {
   zoneTable($("live-head"), $("live"), state.zones);
-  note("live-note", !state.camera.running ? "Camera off: no live count."
+  note("live-note", state.manual ? "Counting by hand: tap the counts on the picture."
+    : !state.camera.running ? "Camera off: no live count."
     : !state.tokens_on ? "Token counting is off: press Get ready."
     : `${state.seen} tokens seen now. Counts are steadied over a few frames.`,
-    state.camera.running && state.tokens_on ? "muted" : "warn");
+    state.manual || (state.camera.running && state.tokens_on) ? "muted" : "warn");
 }
 
 function paintLogs() {
@@ -795,18 +1316,27 @@ function paintLogs() {
 
 // -- the timer and results ------------------------------------------------
 
-function paintClock() {
+function leftNow() {
   const t = state.timer;
   let left = t.remaining;
   if (t.state === "running") left = Math.max(0, left - (performance.now() - polledAt) / 1000);
+  return left;
+}
+
+function paintClock() {
+  const t = state.timer;
+  const left = leftNow();
+  const look = t.state === "finished" ? "bad" : t.state === "running" && left <= 15 ? "warn" : "";
   $("clock").textContent = clock(left);
-  $("clock").className = t.state === "finished" ? "bad"
-    : t.state === "running" && left <= 15 ? "warn" : "";
+  $("clock").className = look;
+  $("board-clock").textContent = clock(left);
+  $("board-clock").className = look;
   $("start").disabled = t.state === "running" || t.state === "finished";
   $("start").textContent = t.state === "paused" ? "Resume" : "Start";
   $("pause").disabled = t.state !== "running";
   $("match-note").textContent = t.state === "finished" ? "Time is up: scores frozen."
     : t.state === "paused" ? "Paused." : t.state === "running" ? "Match on." : "Ready.";
+  $("board-note").textContent = $("match-note").textContent;
 }
 
 $("start").addEventListener("click", () => act("/api/teams/timer", { action: "start" }, "match-note"));
@@ -823,7 +1353,9 @@ function paintResults() {
   const r = state.results;
   $("show-results").classList.toggle("hidden", !r);
   if (!r) { $("results").classList.add("hidden"); return; }
-  if (seenResults !== r.ended) $("results").classList.remove("hidden");
+  // Pops up by itself only while time is up, not after a reset.
+  if (seenResults !== r.ended && state.timer.state === "finished"
+      && $("scoreboard").classList.contains("hidden")) $("results").classList.remove("hidden");
   $("results-when").textContent = `Ended ${r.ended.replace("T", " ")}`;
   $("ranking").replaceChildren(...r.teams.map((team) => {
     const li = el("li", null, team.place === 1 ? "first" : "");
@@ -837,7 +1369,7 @@ function paintResults() {
   const unlocked = state.timer.counts_unlocked;
   $("results-fix").textContent = unlocked ? "Lock scores" : "Fix scores";
   $("results-note").textContent = unlocked
-    ? "Unlocked: change points with + and − (or counts on the Teams tab), then Lock scores."
+    ? "Unlocked: change points with + and − (or tap counts by hand), then Lock scores."
     : "Scores are frozen. Fix scores unlocks them; the clock stays at 0:00.";
   $("results-csv").classList.toggle("hidden", !r.csv);
   if (r.csv) $("results-csv").href = `/api/scoring/logs/${r.csv}`;
@@ -855,7 +1387,7 @@ $("show-results").addEventListener("click", () => {
 $("results-fix").addEventListener("click", async () => {
   const unlocked = state.timer.counts_unlocked;
   await act("/api/teams/timer", { action: unlocked ? "lock_counts" : "unlock_counts" }, "results-note");
-  if (!unlocked) closeResults();
+  if (!unlocked) { closeResults(); showPage("score"); }
 });
 $("results-new").addEventListener("click", async () => {
   if (!await askYes("Reset the clock for a new match?", "New match")) return;
@@ -866,12 +1398,21 @@ $("results-new").addEventListener("click", async () => {
 // -- getting ready and the self-test ---------------------------------------
 
 function paintBanner() {
+  const banner = $("banner");
+  banner.className = "";
+  if (state.manual && state.timer.state !== "finished") {
+    banner.className = "info";
+    banner.replaceChildren("Counting by hand: tap + and − beside each colour on the picture.");
+    const back = el("button", "Back to the camera");
+    back.addEventListener("click", () => act("/api/scoring/manual", { on: false }));
+    banner.append(back);
+    return;
+  }
   const problems = [];
   if (state.ruleset !== "Zones") problems.push(`scores use ruleset ${state.ruleset}, not these settings`);
-  if (state.counts_from !== "camera") problems.push("token counts are typed by hand");
+  if (state.counts_from !== "camera" && !state.manual) problems.push("token counts are typed by hand");
   if (!state.camera.running) problems.push("the camera is off");
   else if (!state.tokens_on) problems.push("token counting is off");
-  const banner = $("banner");
   banner.classList.toggle("hidden", !problems.length);
   if (problems.length) {
     banner.replaceChildren(`Not scoring by itself yet: ${problems.join("; ")}.`);
@@ -891,7 +1432,7 @@ $("ready").addEventListener("click", ready);
 
 $("test").addEventListener("click", async () => {
   $("test").disabled = true;
-  $("test-card").classList.remove("hidden");
+  showPage("checks");
   $("checks").replaceChildren(el("li", "Checking… (a few seconds)"));
   await act("/api/scoring/test", {}, "test-at");
   $("test").disabled = false;
@@ -900,7 +1441,6 @@ $("test").addEventListener("click", async () => {
 function paintChecks() {
   const checks = state.checks;
   if (!checks) return;
-  $("test-card").classList.remove("hidden");
   $("test-at").textContent = `Checked ${checks.at.replace("T", " ")}`;
   const word = { ok: "OK", warn: "Check", bad: "Problem" };
   $("checks").replaceChildren(...checks.results.map((c) => {
@@ -948,28 +1488,52 @@ $("cam-toggle").addEventListener("click", async () => {
   }
 });
 
-// -- big screen ------------------------------------------------------------
+// -- the projector scoreboard ------------------------------------------------
+
+function paintScoreboard() {
+  if ($("scoreboard").classList.contains("hidden")) return;
+  const order = [...state.teams].sort((a, b) => (b.score || 0) - (a.score || 0));
+  let place = 0;
+  $("board-teams").replaceChildren(...order.map((team, i) => {
+    if (i === 0 || (team.score || 0) !== (order[i - 1].score || 0)) place = i + 1;
+    const li = el("li", null, place === 1 && order.length > 1 ? "first" : "");
+    li.append(el("span", `#${place}`, "place"), el("span", team.name), el("span", fmt(team.score), "pts"));
+    return li;
+  }));
+  if (!order.length) $("board-teams").replaceChildren(el("li", "No teams yet."));
+}
 
 function bigScreen(on) {
-  document.body.classList.toggle("big", on);
-  $("big").textContent = on ? "Leave big screen" : "Big screen";
+  $("scoreboard").classList.toggle("hidden", !on);
+  $("big").setAttribute("aria-pressed", String(on));
+  if (on) { closeResults(); paintScoreboard(); }
   try {
-    if (on && !document.fullscreenElement) document.documentElement.requestFullscreen();
-    if (!on && document.fullscreenElement) document.exitFullscreen();
-  } catch (error) { /* full screen is not allowed here; the layout still changes */ }
+    if (on && !document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
+    if (!on && document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  } catch (error) { /* full screen is not allowed here; the scoreboard still fills the window */ }
 }
-$("big").addEventListener("click", () => bigScreen(!document.body.classList.contains("big")));
+$("big").addEventListener("click", () => bigScreen($("scoreboard").classList.contains("hidden")));
+$("board-close").addEventListener("click", () => bigScreen(false));
 document.addEventListener("fullscreenchange", () => {
-  if (!document.fullscreenElement) bigScreen(false);
+  if (!document.fullscreenElement && !$("scoreboard").classList.contains("hidden")) bigScreen(false);
 });
 
 // -- polling ---------------------------------------------------------------
 
 function take(next) {
+  const first = state === null;
   state = next;
   polledAt = performance.now();
-  paintClock(); showFeed(); paintSettings(); paintBoard(); paintLive();
-  paintLogs(); paintResults(); paintBanner(); paintCameras(); paintChecks();
+  if (chosen && !state.config.zones.some((z) => z.id === chosen)) chosen = null;
+  if (openColour && !(openColour in state.config.colours)) openColour = null;
+  if (first) setMode(mode);
+  $("undo").disabled = !state.history.undo;
+  $("redo").disabled = !state.history.redo;
+  $("manual").setAttribute("aria-pressed", String(state.manual));
+  $("reset-tags").disabled = !state.config.corners && !state.config.zones.some((z) => z.hand);
+  paintClock(); showFeed(); paintBox(); paintColours(); paintMatch(); paintBoard();
+  paintLive(); paintLogs(); paintResults(); paintBanner(); paintCameras(); paintChecks();
+  paintScoreboard();
 }
 
 async function poll() {
@@ -981,7 +1545,7 @@ async function poll() {
 }
 
 poll();
-setInterval(poll, 700);
+setInterval(() => { if (!drag) poll(); }, 500);
 setInterval(() => { if (state) paintClock(); }, 200);
 </script>
 </body>

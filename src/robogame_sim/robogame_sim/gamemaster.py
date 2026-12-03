@@ -27,12 +27,14 @@ Serves http://localhost:8766 with these tabs, and the Setup tab:
   and how many points each token colour is worth to it, and the teams so
   far. The sign-up page is open to the network on port 8767 and the teams
   go out on /game/teams. teams.py, teams.html and signup.html.
-- Scoring (#scoring): game day on one screen. The match timer, each
-  team's live score from the camera's token count (token value x zone
-  multiplier) with + and - by hand, the final results at 0:00, the match
-  settings (match length, token values and colours, zones and their
-  multipliers and tags, drawn on the camera picture), a self-test, the
-  printable tag sheet and each match's CSV. scoring.py and scoring.html.
+- Scoring (#scoring): game day on one screen. The arena set up on the
+  camera picture with or without tags (corners clicked and dragged,
+  zones, bases and areas as boxes dragged and turned, token colours
+  sampled by a click), each team's live score from the camera's token
+  count (token value x zone multiplier) or counts tapped by hand, + and -
+  by hand, undo, presets, the final results at 0:00, a projector
+  scoreboard, a self-test, the printable tag sheet and each match's CSV.
+  scoring.py, scoring.html and the shared sliders in controls.js.
 - Robot lab (#lab): drop in a robot's STL, set its drive, see its
   footprint on the arena, drive it in the 2D sim and run fast matches.
   robot_lab.py, robot_lab.html, robot_cad.py and match_sim.py.
@@ -104,6 +106,7 @@ SHELL = os.path.join(HERE, "gamemaster.html")
 # Draws the modules, for both tabs.
 DRAW = os.path.join(HERE, "arena_draw.js")
 DIALOGS = os.path.join(HERE, "dialogs.js")
+CONTROLS = os.path.join(HERE, "controls.js")
 LOGS_PAGE = os.path.join(HERE, "app_log.html")
 VISION_PAGE = os.path.join(HERE, vision_tab.PAGE_NAME)
 UPKEEP_PAGE = os.path.join(HERE, "upkeep.html")
@@ -253,6 +256,8 @@ def handler(console=None, sim=None, book=None, bridge=None, vision=None,
                 return self.file(DRAW, "text/javascript; charset=utf-8")
             if path == "/dialogs.js":
                 return self.file(DIALOGS, "text/javascript; charset=utf-8")
+            if path == "/controls.js":
+                return self.file(CONTROLS, "text/javascript; charset=utf-8")
             if path == "/arena_view3d.js":
                 return self.file(arena_editor.VIEW3D,
                                  "text/javascript; charset=utf-8")
@@ -279,7 +284,7 @@ def handler(console=None, sim=None, book=None, bridge=None, vision=None,
             if path == "/match":
                 return self.file(MATCH_PAGE, HTML)
             if path == "/vision/stream.mjpg":
-                return self.stream()
+                return self.stream("clean=1" in self.path.partition("?")[2])
             if path == "/api/app":
                 return self.reply(200, status(console, sim, book, bridge,
                                               upkeep, chase, vision, teams))
@@ -323,8 +328,9 @@ def handler(console=None, sim=None, book=None, bridge=None, vision=None,
                 "robots": (state or {}).get("robots", [])
                 if console else None}
 
-        def stream(self):
-            """The Vision tab's picture, live, as MJPEG."""
+        def stream(self, clean=False):
+            """The Vision tab's picture, live, as MJPEG; clean, with no
+            marks drawn on it."""
             if not vision.running.is_set():
                 return self.reply(503, {"error": "the camera is not on"})
             self.send_response(200)
@@ -333,7 +339,7 @@ def handler(console=None, sim=None, book=None, bridge=None, vision=None,
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             try:
-                vision.stream(self.wfile.write)
+                vision.stream(self.wfile.write, clean)
             except (BrokenPipeError, ConnectionResetError):
                 pass
 

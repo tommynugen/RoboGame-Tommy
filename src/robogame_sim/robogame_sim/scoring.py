@@ -14,9 +14,18 @@ match timer and scores (teams.py). What it adds:
 
   counting only the zones and colours that belong to the team or to no
   team. Points added or taken by hand go on top.
-- Zones from AprilTags: a zone with a tag moves with it while the camera
-  sees it; with none seen it stays where it was drawn. Zones are drawn
-  (dragged out) and moved on the camera picture.
+- The arena set up on the camera picture itself, with or without tags:
+  its corners 1 to 4 clicked in order and dragged, and zones 1 to 3,
+  bases and other areas (2x, decoy, no-score) as boxes that are dragged,
+  stretched by their corners and turned. The corner tags are used while
+  seen, unless the corners were placed by hand: what is placed by hand
+  wins until Reset to tags. A zone with a tag moves with it while the
+  camera sees it, unless it was dragged by hand.
+- Undo and redo of the settings, and named presets of a whole arena set
+  up, saved beside match.json, to load again.
+- Counts by hand: a switch that stops the camera's count, so each zone's
+  tokens are tapped up and down on the picture (the fallback if the
+  camera cannot see well enough).
 - A CSV for each match, written as it runs: the time left, each team's
   score and points by hand, the tokens of each colour in each zone, and
   any robot tags' places, heading and speed. A row each log_seconds, and
@@ -52,13 +61,26 @@ except ImportError:  # the self-test says so
 HERE = os.path.dirname(os.path.realpath(__file__))
 PAGE = os.path.join(HERE, "scoring.html")
 FILE_NAME = "match.json"
+PRESETS_NAME = "match-presets.json"
+MAX_PRESETS = 40
+MAX_UNDO = 60
+# Changes to the same thing this close together are one step to undo
+# (a slider dragged, a box nudged).
+MERGE_SECONDS = 1.5
 LOG_DIR = "matches"
 LOG_NAME = re.compile(r"^match-[0-9-]+\.csv$")
 MAX_ZONES = 16
 MAX_NAME = 24
 MAX_VALUE = 1000  # a token's value, either way
 MAX_MULTIPLIER = 100  # a zone's, either way
-KINDS = ("zone", "base")
+# What a box on the arena is. Areas are checked before zones and bases,
+# so a no-score patch inside a zone takes its tokens out of it.
+KINDS = ("zone", "base", "double", "decoy", "noscore")
+KIND_NAMES = {"zone": "Zone", "base": "Base", "double": "2x area",
+              "decoy": "Decoy", "noscore": "No-score"}
+AREAS = ("double", "decoy", "noscore")
+KIND_MULTIPLIER = {"zone": 1, "base": 1, "double": 2, "decoy": 0,
+                   "noscore": 0}
 RANGE_KEYS = ("hue_min", "hue_max", "sat_min", "val_min")
 # Camera names that are a laptop's own camera, not the arena's USB one.
 BUILT_IN = re.compile(r"integrated|built-?in|internal|facetime", re.I)
@@ -71,7 +93,8 @@ def colour(ranges, value, team=""):
 # Placeholders until the game's rules say otherwise; all set on the tab.
 DEFAULTS = {
     "match_seconds": teams_tab.DEFAULT_MATCH_SECONDS,
-    # A device number, "auto" (the USB camera if there is one) or "test".
+    # A device number, "auto" (the USB camera if there is one), "test" or
+    # "test-notags".
     "camera": "auto",
     "colours": {
         name: colour(token_count.DEFAULT_COLOURS[name], value)
@@ -90,6 +113,10 @@ DEFAULTS = {
         {"id": "B2", "name": "Base 2", "kind": "base", "multiplier": 1,
          "team": "", "tag": 21, "box": [83, 4, 108, 29], "offset": [0, 0]},
     ],
+    # The arena's corners 1 to 4 placed by hand on the picture, as shares
+    # of its width and height, or None for the corner tags (or the whole
+    # picture when they are not seen).
+    "corners": None,
     "min_area": token_count.DEFAULTS["min_area"],
     "max_area": token_count.DEFAULTS["max_area"],
     # Counts are each zone and colour's median over this many frames.
@@ -103,6 +130,12 @@ DEFAULTS = {
 
 def config_file():
     return os.path.join(os.path.dirname(teams_tab.teams_file()), FILE_NAME)
+
+
+def presets_file(path):
+    """Where the presets go: beside the settings file, or None."""
+    return os.path.join(os.path.dirname(path), PRESETS_NAME) if path \
+        else None
 
 
 def log_folder():
@@ -156,7 +189,7 @@ def check_zone(given, index):
     name = name_text(given.get("name") or f"Zone {zone_id}", "zone")
     kind = given.get("kind", "zone")
     if kind not in KINDS:
-        raise ValueError(f"{name}: kind is zone or base")
+        raise ValueError(f"{name}: kind is one of {', '.join(KINDS)}")
     tag = given.get("tag")
     if tag in ("", None):
         tag = None
@@ -166,14 +199,56 @@ def check_zone(given, index):
             raise ValueError(f"{name}: tags 1 to 4 are the arena's corners")
     offset = given.get("offset", [0, 0])
     link = token_count.check_link(name, {"tag": tag or 0, "offset": offset})
+    angle = number(given.get("angle", 0) or 0, f"{name}'s turn", -360, 360)
+    angle = round((angle + 180) % 360 - 180, 1)
+    hand = given.get("hand", False)
+    if not isinstance(hand, bool):
+        raise ValueError(f"{name}: hand is true or false")
+    box = given.get("box")
+    if isinstance(box, list) and len(box) == 5:  # the turn given in it
+        box, angle = box[:4], round(float(box[4]), 1)
     return {"id": zone_id, "name": name, "kind": kind,
-            "multiplier": number(given.get("multiplier", 1),
+            "multiplier": number(given.get("multiplier",
+                                           KIND_MULTIPLIER[kind]),
                                  f"{name}'s multiplier", -MAX_MULTIPLIER,
                                  MAX_MULTIPLIER),
             "team": name_text(given.get("team", ""), "team", empty=True),
             "tag": tag,
-            "box": token_count.check_zone(name, given.get("box")),
+            "box": token_count.check_zone(name, box)[:4],
+            "angle": int(angle) if float(angle).is_integer() else angle,
+            "hand": hand,
             "offset": link["offset"]}
+
+
+def check_corners(value):
+    """The arena's corners placed by hand: four [x, y] shares of the
+    picture (a little off it is fine) going round the arena, or None."""
+    if value is None:
+        return None
+    try:
+        points = [[float(u), float(v)] for u, v in value]
+    except (TypeError, ValueError):
+        raise ValueError("corners are four [x, y] points") from None
+    if len(points) != 4:
+        raise ValueError("corners are four [x, y] points")
+    for u, v in points:
+        if not (math.isfinite(u) and math.isfinite(v)
+                and -0.5 <= u <= 1.5 and -0.5 <= v <= 1.5):
+            raise ValueError("a corner is too far off the picture")
+    turns = []
+    for i in range(4):
+        (ax, ay), (bx, by), (cx, cy) = (points[i], points[(i + 1) % 4],
+                                        points[(i + 2) % 4])
+        turns.append((bx - ax) * (cy - by) - (by - ay) * (cx - bx))
+    if not (all(t > 0 for t in turns) or all(t < 0 for t in turns)):
+        raise ValueError("the corners cross over: place them 1 to 4 going "
+                         "round the arena")
+    area = abs(sum(points[i][0] * points[(i + 1) % 4][1]
+                   - points[(i + 1) % 4][0] * points[i][1]
+                   for i in range(4))) / 2
+    if area < 0.01:
+        raise ValueError("the corners are too close together")
+    return [[round(u, 4), round(v, 4)] for u, v in points]
 
 
 def clean_config(asked, config):
@@ -185,11 +260,12 @@ def clean_config(asked, config):
             out[key] = teams_tab.parse_duration(value, strict=True)
         elif key == "camera":
             value = str(value).strip()
-            if not (value in ("auto", "test") or value.isdigit()
+            if not (value in ("auto", "test", "test-notags")
+                    or value.isdigit()
                     or value.startswith(("/dev/", "http://", "https://",
                                          "rtsp://"))):
-                raise ValueError("camera is auto, test, a number, a "
-                                 "/dev/video path or a URL")
+                raise ValueError("camera is auto, test, test-notags, a "
+                                 "number, a /dev/video path or a URL")
             out[key] = value
         elif key == "colours":
             if not isinstance(value, dict) or not value:
@@ -214,6 +290,8 @@ def clean_config(asked, config):
                                          "zones")
                     tags.add(zone["tag"])
             out[key] = zones
+        elif key == "corners":
+            out[key] = check_corners(value)
         elif key in ("min_area", "max_area"):
             out[key] = number(value, key, 0.1, 1000)
         elif key == "smooth_frames":
@@ -247,13 +325,28 @@ def load_config(path):
                        f"{error}"
 
 
+def zone_box(zone):
+    """A zone's box in token_count's form: with its turn when it has one."""
+    return list(zone["box"]) + ([zone["angle"]] if zone.get("angle") else [])
+
+
+def checked_order(zones):
+    """The zones in the order a token is looked for in them: areas (2x,
+    decoy, no-score) first, then the rest, each in list order."""
+    return [z for z in zones if z["kind"] in AREAS] + \
+        [z for z in zones if z["kind"] not in AREAS]
+
+
 def token_config(config):
-    """The settings in token_count's form, for the Vision tab's counter."""
+    """The settings in token_count's form, for the Vision tab's counter.
+    A zone dragged by hand stops following its tag."""
+    zones = checked_order(config["zones"])
     return {"colours": {name: {k: c[k] for k in RANGE_KEYS}
                         for name, c in config["colours"].items()},
-            "zones": {z["id"]: list(z["box"]) for z in config["zones"]},
+            "zones": {z["id"]: zone_box(z) for z in zones},
             "tags": {z["id"]: {"tag": z["tag"], "offset": list(z["offset"])}
-                     for z in config["zones"] if z["tag"] is not None},
+                     for z in zones
+                     if z["tag"] is not None and not z.get("hand")},
             "min_area": config["min_area"], "max_area": config["max_area"]}
 
 
@@ -308,13 +401,25 @@ def ranked(teams):
     return out
 
 
+def bounds(zone):
+    """The square round a zone's box, turned or not, in cm."""
+    points = token_count.corners_of(zone_box(zone))
+    xs, ys = [p[0] for p in points], [p[1] for p in points]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
 def overlaps(zones):
-    """Pairs of zone names whose boxes overlap."""
+    """Pairs of zone names whose boxes overlap (by the squares round
+    them, for turned ones), the one that counts a token in both first.
+    An area inside a zone or base is meant to be, so not given."""
     pairs = []
-    for i, a in enumerate(zones):
-        for b in zones[i + 1:]:
-            ax0, ay0, ax1, ay1 = a["box"]
-            bx0, by0, bx1, by1 = b["box"]
+    order = checked_order(zones)
+    for i, a in enumerate(order):
+        for b in order[i + 1:]:
+            if (a["kind"] in AREAS) != (b["kind"] in AREAS):
+                continue
+            ax0, ay0, ax1, ay1 = bounds(a)
+            bx0, by0, bx1, by1 = bounds(b)
             if ax0 < bx1 and bx0 < ax1 and ay0 < by1 and by0 < ay1:
                 pairs.append((a["name"], b["name"]))
     return pairs
@@ -323,11 +428,34 @@ def overlaps(zones):
 def pick_camera(cameras):
     """The arena camera from the list: a USB one over the laptop's own,
     and the last one when it cannot tell. None with none."""
-    real = [c for c in cameras if c["source"] != "test"]
+    real = [c for c in cameras if not c["source"].startswith("test")]
     if not real:
         return None
     usb = [c for c in real if not BUILT_IN.search(c["name"])]
     return (usb or real)[-1]["source"]
+
+
+def new_id(zones, kind):
+    """A free id for a new box: 1, 2, 3... for zones, B1, B2... for
+    bases, and A1, A2... for other areas."""
+    prefix = {"zone": "", "base": "B"}.get(kind, "A")
+    taken = {z["id"] for z in zones}
+    number = 1
+    while f"{prefix}{number}" in taken:
+        number += 1
+    return f"{prefix}{number}"
+
+
+def new_name(zones, kind):
+    """A name for a new box of kind: Zone 4, Base 3, 2x area 2..."""
+    base = KIND_NAMES[kind]
+    taken = {z["name"] for z in zones}
+    if kind in AREAS and base not in taken:
+        return base
+    number = sum(1 for z in zones if z["kind"] == kind) + 1
+    while f"{base} {number}" in taken:
+        number += 1
+    return f"{base} {number}"
 
 
 class MatchLog:
@@ -447,6 +575,11 @@ class Scoring:
         self.config, note = load_config(path)
         if note:
             self.say(note, "warn")
+        self.undo_stack, self.redo_stack = [], []
+        self.last_change = (None, 0.0)  # (what, time.monotonic())
+        self.presets_path = presets_file(path)
+        self.presets = self.load_presets()
+        self.preset = None  # the preset last saved or loaded
         self.log = None
         self.log_match = None
         self.log_error = None
@@ -476,6 +609,7 @@ class Scoring:
     def apply(self):
         """Hands the settings to the camera's token counter."""
         self.vision.tokens = token_config(self.config)
+        self.vision.hand_corners = self.config["corners"]
         self.vision.smoother = token_count.Smoother(
             self.config["smooth_frames"])
 
@@ -488,19 +622,173 @@ class Scoring:
             json.dump(self.config, file, indent=1)
         os.replace(part, self.path)
 
-    def change(self, asked):
+    def change(self, asked, what=None):
         """Changes the settings asked ({key: value}), saves them and hands
-        them on. The match length goes to the timer too."""
+        them on. The match length goes to the timer too. Each change is a
+        step to undo; changes to the same what (such as "zone 1") within
+        MERGE_SECONDS are one step."""
         if not isinstance(asked, dict):
             raise ValueError("send a JSON object")
         with self.lock:
             config = clean_config(asked, self.config)
+            if config == self.config:
+                return
             if "match_seconds" in asked:
                 self.teams.set_timer({"duration": config["match_seconds"]})
+            now = time.monotonic()
+            last_what, last_at = self.last_change
+            if what is None or what != last_what or \
+                    now - last_at > MERGE_SECONDS or not self.undo_stack:
+                self.undo_stack = (self.undo_stack
+                                   + [self.config])[-MAX_UNDO:]
+            self.redo_stack = []
+            self.last_change = (what, now)
             self.config = config
             self.save()
             self.apply()
         self.say("Match settings changed: " + ", ".join(sorted(asked)))
+
+    def restore(self, config):
+        """Puts back settings from undo or redo."""
+        old = self.config
+        self.config = config
+        self.last_change = (None, 0.0)
+        if config["match_seconds"] != old["match_seconds"]:
+            try:
+                self.teams.set_timer({"duration": config["match_seconds"]})
+            except ValueError:
+                pass  # a match is on: the clock keeps its length
+        self.save()
+        self.apply()
+
+    def undo(self):
+        with self.lock:
+            if not self.undo_stack:
+                raise ValueError("nothing to undo")
+            self.redo_stack.append(self.config)
+            self.restore(self.undo_stack.pop())
+        self.say("Undo")
+
+    def redo(self):
+        with self.lock:
+            if not self.redo_stack:
+                raise ValueError("nothing to redo")
+            self.undo_stack.append(self.config)
+            self.restore(self.redo_stack.pop())
+        self.say("Redo")
+
+    # The arena placed by hand
+
+    def frame_shares(self, points):
+        """px points on the camera picture as shares of its size."""
+        size = self.vision.frame_size
+        if not size:
+            raise ValueError("turn the camera on first")
+        return [[float(x) / size[0], float(y) / size[1]] for x, y in points]
+
+    def set_corners(self, body):
+        """The arena's corners 1 to 4 clicked or dragged on the picture,
+        {"points": [[x, y] px] * 4}, or {"points": null} for the tags.
+        They win over the corner tags until Reset to tags."""
+        points = body.get("points")
+        shares = None if points is None else self.frame_shares(points)
+        self.change({"corners": shares}, "corners")
+
+    def reset_to_tags(self):
+        """Forgets what was placed by hand that tags can place: the
+        arena's corners and the zones dragged off their tags."""
+        with self.lock:
+            zones = [dict(z, hand=False) for z in self.config["zones"]]
+            self.change({"corners": None, "zones": zones})
+        self.say("Reset to tags: corners and tagged zones follow their "
+                 "tags again")
+
+    # Presets
+
+    def load_presets(self):
+        path = self.presets_path
+        if not path or not os.path.exists(path):
+            return {}
+        try:
+            with open(path) as file:
+                saved = json.load(file)
+            if not isinstance(saved, dict):
+                raise ValueError("it is not a JSON object")
+            return {str(name): preset for name, preset in saved.items()
+                    if isinstance(preset, dict)}
+        except (OSError, ValueError) as error:
+            self.say(f"could not read {path}: {error}", "warn")
+            return {}
+
+    def save_presets(self):
+        path = self.presets_path
+        if not path:
+            return
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path + ".part", "w") as file:
+            json.dump(self.presets, file, indent=1)
+        os.replace(path + ".part", path)
+
+    def save_preset(self, name):
+        """Keeps the whole arena set up (all but the camera) as name."""
+        name = name_text(name, "preset")
+        with self.lock:
+            if name not in self.presets and \
+                    len(self.presets) >= MAX_PRESETS:
+                raise ValueError(f"keep to {MAX_PRESETS} presets: remove "
+                                 "one first")
+            self.presets[name] = {k: copy.deepcopy(v)
+                                  for k, v in self.config.items()
+                                  if k != "camera"}
+            self.save_presets()
+            self.preset = name
+        self.say(f"Preset {name} saved")
+
+    def load_preset(self, name):
+        name = str(name or "")
+        with self.lock:
+            preset = self.presets.get(name)
+            if preset is None:
+                raise ValueError("no such preset")
+            self.change({k: v for k, v in preset.items()
+                         if k in DEFAULTS and k != "camera"})
+            self.preset = name
+        self.say(f"Preset {name} loaded")
+
+    def remove_preset(self, name):
+        with self.lock:
+            if self.presets.pop(str(name or ""), None) is None:
+                raise ValueError("no such preset")
+            self.save_presets()
+            if self.preset == name:
+                self.preset = None
+
+    # Counts by hand
+
+    def set_manual(self, on):
+        """Counts by hand (on) or from the camera."""
+        if not isinstance(on, bool):
+            raise ValueError("on is true or false")
+        self.teams.set_counts_from("manual" if on else "camera")
+
+    def count(self, body):
+        """A zone's count of a colour tapped up or down by hand: {"zone",
+        "colour", "delta"} or {"zone", "colour", "value"}. Turns the
+        camera's count off."""
+        zone, name = str(body.get("zone", "")), str(body.get("colour", ""))
+        if zone not in {z["id"] for z in self.config["zones"]}:
+            raise ValueError("no such zone")
+        if name not in self.config["colours"]:
+            raise ValueError("no such colour")
+        counts = copy.deepcopy(self.teams.counts)
+        now = counts.get(zone, {}).get(name, 0)
+        if "value" in body:
+            new = number(body["value"], "count", 0, 999, int)
+        else:
+            new = now + number(body.get("delta", 1), "delta", -999, 999,
+                               int)
+        counts.setdefault(zone, {})[name] = max(0, new)
+        self.teams.set_counts(counts)
 
     def change_zone(self, body):
         """Changes one zone ({"id", and any of its fields}), or adds one
@@ -510,24 +798,23 @@ class Scoring:
             zone_id = str(body.get("id") or "").strip()
             found = next((z for z in zones if z["id"] == zone_id), None)
             if found is None:
+                kind = body.get("kind", "zone")
+                if kind not in KINDS:
+                    raise ValueError(f"kind is one of {', '.join(KINDS)}")
                 if not zone_id:
-                    taken = {z["id"] for z in zones}
-                    number = len(zones) + 1
-                    while str(number) in taken:
-                        number += 1
-                    zone_id = str(number)
-                found = {"id": zone_id, "name": f"Zone {zone_id}",
-                         "kind": "zone", "multiplier": 1, "team": "",
-                         "tag": None, "box": [46, 46, 66, 66],
-                         "offset": [0, 0]}
+                    zone_id = new_id(zones, kind)
+                found = {"id": zone_id, "name": new_name(zones, kind),
+                         "kind": kind, "multiplier": KIND_MULTIPLIER[kind],
+                         "team": "", "tag": None, "box": [46, 46, 66, 66],
+                         "angle": 0, "hand": False, "offset": [0, 0]}
                 zones.append(found)
             for key in ("name", "kind", "multiplier", "team", "tag", "box",
-                        "offset"):
+                        "angle", "hand", "offset"):
                 if key in body:
                     found[key] = body[key]
             if "tag" in body:
                 found["offset"] = body.get("offset", [0, 0])
-            self.change({"zones": zones})
+            self.change({"zones": zones}, f"zone {zone_id}")
             return zone_id
 
     def remove_zone(self, zone_id):
@@ -552,7 +839,7 @@ class Scoring:
                 if key in body:
                     new[key] = body[key]
             colours[name] = new
-            self.change({"colours": colours})
+            self.change({"colours": colours}, f"colour {name}")
 
     def remove_colour(self, name):
         with self.lock:
@@ -576,7 +863,9 @@ class Scoring:
                     "id": zone_id, "name": f"Zone {zone_id}", "kind": "zone",
                     "multiplier": 1, "team": "", "tag": None,
                     "offset": [0, 0]})
-                zone["box"] = box
+                zone["box"] = box[:4]
+                if len(box) > 4:
+                    zone["angle"] = box[4]
                 zones.append(zone)
             self.config = clean_config(
                 {"colours": colours, "zones": zones,
@@ -593,8 +882,8 @@ class Scoring:
 
     def draw_zone(self, body):
         """A zone dragged out on the camera picture, {"id", "from": [x, y],
-        "to": [x, y]} in px. A zone whose tag is seen keeps following it,
-        from where it was drawn."""
+        "to": [x, y]} in px; with no id, a new box of {"kind"}. A zone
+        whose tag is seen follows it from where it was drawn."""
         (ax, ay), (bx, by) = self.px_to_cm([body["from"], body["to"]])
         box = [round(min(ax, bx), 1), round(min(ay, by), 1),
                round(max(ax, bx), 1), round(max(ay, by), 1)]
@@ -603,30 +892,31 @@ class Scoring:
         zone_id = str(body.get("id") or "")
         zone = next((z for z in self.config["zones"] if z["id"] == zone_id),
                     None)
-        change = {"id": zone_id, "box": box}
+        change = {"id": zone_id, "box": box, "angle": 0}
+        if zone is None and body.get("kind"):
+            change["kind"] = body["kind"]
         if zone and zone["tag"] is not None and \
                 zone["tag"] in self.vision.tag_cm:
             tx, ty = self.vision.tag_cm[zone["tag"]]
             change["offset"] = [round((box[0] + box[2]) / 2 - tx, 1),
                                 round((box[1] + box[3]) / 2 - ty, 1)]
             change["tag"] = zone["tag"]
+            change["hand"] = False  # tied to its tag again, from here
         return self.change_zone(change)
 
     def move_zone(self, body):
-        """A zone dragged on the camera picture, {"id", "from", "to"} px."""
+        """A zone dragged on the camera picture, {"id", "from", "to"} px.
+        A zone following its tag is moved from where it is now and stops
+        following it (placed by hand wins) until Reset to tags."""
         zone = next((z for z in self.config["zones"]
                      if z["id"] == str(body.get("id"))), None)
         if zone is None:
             raise ValueError("no such zone")
-        if zone["id"] in self.vision.following:
-            raise ValueError(
-                f"{zone['name']} follows tag {zone['tag']}, which the camera "
-                "sees: move the tag, or clear the zone's tag to place it by "
-                "hand")
         (ax, ay), (bx, by) = self.px_to_cm([body["from"], body["to"]])
-        x0, y0, x1, y1 = zone["box"]
+        x0, y0, x1, y1 = self.vision.live_zones.get(zone["id"],
+                                                    zone["box"])[:4]
         dx, dy = bx - ax, by - ay
-        self.change_zone({"id": zone["id"], "box": [
+        self.change_zone({"id": zone["id"], "hand": True, "box": [
             round(x0 + dx, 1), round(y0 + dy, 1), round(x1 + dx, 1),
             round(y1 + dy, 1)]})
 
@@ -833,7 +1123,7 @@ class Scoring:
                 time.sleep(0.05)
             if vision.running.is_set() and vision.frame_number != before:
                 source = vision.settings["source"]
-                if source == "test":
+                if source.startswith("test"):
                     say("Camera", "warn", "The test camera is on, not the "
                         "USB webcam. Pick the webcam under Camera.")
                 elif vision.fps and vision.fps < 5:
@@ -854,7 +1144,11 @@ class Scoring:
         # Tags and zones
         if camera_ok:
             arena = vision.arena_from
-            if arena == "tags":
+            if arena == "by hand":
+                say("Tags", "ok", "The arena's corners are placed by hand "
+                    "on the picture (Reset to tags uses the corner tags "
+                    "instead).")
+            elif arena == "tags":
                 say("Tags", "ok", "All four corner tags (1 to 4) are seen.")
             elif arena == "last seen":
                 say("Tags", "warn", "A corner tag is hidden; the arena's "
@@ -865,11 +1159,15 @@ class Scoring:
                               if t in vision_tab.CORNER_TAGS)
                 say("Tags", "warn", "The corner tags are not all seen "
                     f"(seen: {', '.join(map(str, seen)) or 'none'}), so the "
-                    "whole picture is taken as the arena. Zones still work "
-                    "once drawn, but check the tags are in view and lit.")
+                    "whole picture is taken as the arena. Press Corners and "
+                    "click the arena's corners 1 to 4 on the picture, or "
+                    "check the tags are in view and lit.")
             for zone in config["zones"]:
                 if zone["tag"] is None:
                     say("Zones", "ok", f"{zone['name']} is drawn by hand.")
+                elif zone.get("hand"):
+                    say("Zones", "ok", f"{zone['name']} is placed by hand "
+                        f"(not following tag {zone['tag']}).")
                 elif zone["id"] in vision.following:
                     say("Zones", "ok", f"{zone['name']} follows tag "
                         f"{zone['tag']}.")
@@ -878,7 +1176,7 @@ class Scoring:
                         "is not seen, so it stays where it was drawn. Check "
                         "it on the picture.")
         for a, b in overlaps(config["zones"]):
-            say("Zones", "warn", f"{a} and {b} overlap; a token in both "
+            say("Zones", "warn", f"{a} and {b} may overlap; a token in both "
                 f"counts for {a} only.")
 
         # Colours
@@ -985,9 +1283,14 @@ class Scoring:
                 [{"name": t["name"], "score": t["score"],
                   "adjust": t.get("adjust", 0)} for t in teams["teams"]]))
         matrix = self.vision.view_matrix
-        to_px = None
+        to_px = corner_px = None
+        side = self.vision.settings["arena_cm"]
         if matrix is not None and np is not None:
-            to_px = [[float(v) for v in row] for row in np.linalg.inv(matrix)]
+            back = np.linalg.inv(matrix)
+            to_px = [[float(v) for v in row] for row in back]
+            corner_px = [[round(float(v), 1) for v in point] for point in
+                         vision_tab.to_cm(back, [(side, side), (side, 0),
+                                                 (0, 0), (0, side)])]
         return {
             "config": self.config,
             "camera": {k: vision[k] for k in ("opencv", "running", "source",
@@ -1000,6 +1303,17 @@ class Scoring:
             "following": vision["tokens"]["following"],
             "seen": vision["tokens"]["found"],
             "zones": breakdown(self.config, teams["counts"]),
+            "counts": teams["counts"],
+            "found": [{k: t[k] for k in ("colour", "zone", "x_cm", "y_cm")}
+                      for t in list(self.vision.token_found)[:300]],
+            "arena_cm": side, "corner_px": corner_px,
+            "tag_corners": self.vision.tag_corners is not None,
+            "kinds": KIND_NAMES,
+            "manual": teams["counts_from"] == "manual",
+            "history": {"undo": len(self.undo_stack),
+                        "redo": len(self.redo_stack)},
+            "presets": sorted(self.presets, key=str.casefold),
+            "preset": self.preset,
             "ruleset": teams["ruleset"], "counts_from": teams["counts_from"],
             "timer": teams["timer"],
             "teams": [{"id": t["id"], "name": t["name"], "score": t["score"],
@@ -1052,6 +1366,18 @@ class Scoring:
             "/api/scoring/ready": lambda b: self.ready(),
             "/api/scoring/team": lambda b: self.add_team(b.get("name")),
             "/api/scoring/test": lambda b: self.self_test(),
+            "/api/scoring/corners": lambda b: self.set_corners(b),
+            "/api/scoring/reset_tags": lambda b: self.reset_to_tags(),
+            "/api/scoring/undo": lambda b: self.undo(),
+            "/api/scoring/redo": lambda b: self.redo(),
+            "/api/scoring/preset/save": lambda b: self.save_preset(
+                b.get("name")),
+            "/api/scoring/preset/load": lambda b: self.load_preset(
+                b.get("name")),
+            "/api/scoring/preset/remove": lambda b: self.remove_preset(
+                b.get("name")),
+            "/api/scoring/manual": lambda b: self.set_manual(b.get("on")),
+            "/api/scoring/count": lambda b: self.count(b),
         }
         route = routes.get(path)
         if route is None:
