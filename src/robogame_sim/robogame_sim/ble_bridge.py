@@ -25,11 +25,14 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 import threading
 
 from robogame_sim import process_group
 
 STOP_WAIT = 5.0  # s, from Ctrl-C to SIGKILL
+SYSTEM_BUS_SOCKET = "/run/dbus/system_bus_socket"
+HOST_BUS_SOCKET = "/run/host/run/dbus/system_bus_socket"
 
 # What ble_fleet.py, ble_link.py and microcontroller_node.py print, as of
 # ROBOGAME-2.0 on 2026-10-15. Each gives (event, robot number or None).
@@ -42,6 +45,81 @@ LINES = (
     (re.compile(r"Robot (\d+) connection failed"), "lost"),
     (re.compile(r"Robot (\d+) disconnected"), "lost"),
 )
+
+# Log prefix from ros2 launch / rclpy lines, stripped for fallback errors.
+LOG_PREFIX = re.compile(
+    r"^(?:\[[^\]]+\]\s*)+(?::\s*)?"
+)
+
+
+def in_container():
+    """True when running inside a Linux container (distrobox, Podman, Docker)."""
+    return (os.path.exists("/run/.containerenv")
+            or os.path.exists("/.dockerenv")
+            or os.path.exists("/run/host/run"))
+
+
+def bridge_env(environ=None, system_socket=SYSTEM_BUS_SOCKET,
+               host_socket=HOST_BUS_SOCKET):
+    """Environment for the bridge subprocess.
+
+    Disables Python/ROS output buffering so log lines arrive immediately.
+    Inside a distrobox, points D-Bus at the host's system bus socket when
+    the container has no /run/dbus/system_bus_socket of its own.
+    """
+    env = dict(os.environ if environ is None else environ)
+    env["PYTHONUNBUFFERED"] = "1"
+    env["RCUTILS_LOGGING_BUFFERED_STREAM"] = "0"
+    if (not env.get("DBUS_SYSTEM_BUS_ADDRESS")
+            and not os.path.exists(system_socket)
+            and os.path.exists(host_socket)):
+        env["DBUS_SYSTEM_BUS_ADDRESS"] = f"unix:path={host_socket}"
+    return env
+
+
+def explain_failure(lines, container=None):
+    """One plain-language reason line for why the bridge failed, from its
+    recent output lines."""
+    if container is None:
+        container = in_container()
+    joined = "\n".join(lines)
+    if re.search(r"package ['\"]?arena_perception['\"]? not found",
+                 joined, re.IGNORECASE):
+        return ("arena_perception package not found "
+                "(sync it with scripts/sync_arena_perception.sh and rebuild)")
+    if re.search(r"No module named ['\"]?bleak['\"]?", joined):
+        return "bleak not installed (install python3-bleak)"
+    if re.search(r"No module named ['\"]?rclpy['\"]?", joined):
+        return "ROS Python environment not sourced (rclpy not found)"
+    mod = re.search(r"ModuleNotFoundError:\s*No module named ['\"]([^'\"]+)['\"]",
+                    joined)
+    if mod:
+        return f"Python module '{mod.group(1)}' not installed"
+    if (re.search(r"system_bus_socket.*No such file", joined, re.IGNORECASE)
+            or re.search(r"Failed to connect to socket.*dbus", joined,
+                         re.IGNORECASE)
+            or re.search(r"org\.freedesktop\.DBus\.Error\.(?:FileNotFound|NoServer)",
+                         joined)):
+        return ("Cannot reach the system D-Bus socket for Bluetooth"
+                + (" inside the container" if container else ""))
+    if (re.search(r"org\.bluez", joined)
+            and re.search(r"ServiceUnknown|NameHasNoOwner|not provided by any",
+                          joined, re.IGNORECASE)):
+        return "Bluetooth service (BlueZ) is not running or not reachable"
+    if re.search(r"No (?:powered )?Bluetooth adapters? found"
+                 r"|No default controller available", joined, re.IGNORECASE):
+        return ("No Bluetooth adapter visible inside the container"
+                if container else "No Bluetooth adapter found")
+    if re.search(r"org\.freedesktop\.DBus\.Error\.AccessDenied"
+                 r"|PermissionError|Permission denied", joined, re.IGNORECASE):
+        return "Bluetooth permission denied (check user groups and D-Bus permissions)"
+    # Fallback: last meaningful non-traceback line.
+    for line in reversed(lines):
+        cleaned = LOG_PREFIX.sub("", line).strip()
+        if not cleaned or cleaned.startswith("Traceback ("):
+            continue
+        return cleaned
+    return "Bridge exited without printing an error"
 
 
 def parse(line):
@@ -70,6 +148,7 @@ class BridgeRunner:
         self.started = False
         self.links = {}  # robot number: found, connected or lost
         self.error = ""
+        self.recent = []  # last output lines, used to explain exit != 0
 
     def running(self):
         return self.process is not None and self.process.poll() is None
@@ -79,6 +158,11 @@ class BridgeRunner:
         if self.book is not None:
             from robogame_sim.app_log import guess_level
             self.book.add("bridge", line, guess_level(line))
+        with self.lock:
+            if line.strip():
+                self.recent.append(line)
+                if len(self.recent) > 40:
+                    self.recent = self.recent[-40:]
         parsed = parse(line)
         if parsed is None:
             return
@@ -87,7 +171,10 @@ class BridgeRunner:
             if event == "started":
                 self.started = True
             elif event == "scan_failed":
-                self.error = f"BLE scan failed: {text}"
+                self.error = explain_failure([line]) if re.search(
+                    r"No (?:powered )?Bluetooth adapters?|system_bus_socket"
+                    r"|org\.bluez|AccessDenied|Permission",
+                    text, re.IGNORECASE) else f"BLE scan failed: {text}"
             else:
                 self.links[robot] = event
                 if event == "connected":
@@ -132,9 +219,9 @@ class BridgeRunner:
             command = [self.launcher, "launch", "arena_perception",
                        "bridge.launch.py", f"expected_robots:={expected}"]
             # Python buffers a pipe's output, which would hold the lines
-            # back until it filled.
-            env = dict(os.environ, PYTHONUNBUFFERED="1",
-                       RCUTILS_LOGGING_BUFFERED_STREAM="0")
+            # back until it filled. Inside a distrobox, also point D-Bus at
+            # the host's system bus socket so BlueZ is reachable.
+            env = bridge_env()
             self.process = subprocess.Popen(
                 command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                 stdin=subprocess.DEVNULL, start_new_session=True, env=env)
@@ -149,9 +236,20 @@ class BridgeRunner:
             self.feed(raw.decode(errors="replace").rstrip("\r\n"))
         process.stdout.close()
         code = process.wait()
+        failed = code not in (0, -signal.SIGINT)
+        reason = ""
+        if failed:
+            with self.lock:
+                if not self.error:
+                    self.error = explain_failure(self.recent)
+                reason = self.error
+            print(f"BLE bridge stopped (exit {code}): {reason}",
+                  file=sys.stderr, flush=True)
         if self.book is not None:
-            self.book.add("bridge", f"The bridge stopped (exit {code})",
-                          "info" if code in (0, -signal.SIGINT) else "warn")
+            message = (f"The bridge stopped (exit {code}): {reason}"
+                       if failed and reason
+                       else f"The bridge stopped (exit {code})")
+            self.book.add("bridge", message, "warn" if failed else "info")
 
     def stop(self):
         with self.lock:

@@ -281,15 +281,17 @@ async function poll() {
   fill("bridge-rows", links.map(([robot, state]) => row(
     { connected: "good", lost: "bad" }[state] || "warn",
     `Robot ${robot}: ${state}`)), "No robots seen yet.");
+  const bridgeFailed = bridge.exit != null && bridge.exit !== 0 && bridge.exit !== -2;
   if (bridge.missing) {
     mark("bridge", "", "Not in this app.");
   } else if (bridge.state === "found") {
     mark("bridge", "good", `${links.length} robot${links.length === 1
       ? "" : "s"} connected.`);
   } else if (bridge.running) mark("bridge", "warn", `Bridge ${bridge.state}…`);
-  else mark("bridge", bridge.error ? "bad" : "",
-            bridge.error || (bridge.exit ? `Stopped (exit ${bridge.exit}).`
-              : "Not started."));
+  else mark("bridge", (bridgeFailed || bridge.error) ? "bad" : "",
+            bridgeFailed
+              ? `Stopped (exit ${bridge.exit})${bridge.error ? `: ${bridge.error}` : "."}`
+              : (bridge.error || "Not started."));
   document.querySelector('[data-act="bridge"]').textContent =
     bridge.running ? "Stop bridge" : "Start bridge";
 

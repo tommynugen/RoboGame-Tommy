@@ -60,7 +60,7 @@ again to update.
 | Ubuntu 26.04 | Lyrical, Gazebo Jetty | everything (what the sim is built and checked on) |
 | Ubuntu 24.04 | Jazzy, Gazebo Harmonic | everything, the Camera view card built on Qt 5 (Gazebo Harmonic) |
 | Ubuntu 22.04 | Humble, no Gazebo | the app, real robots and the BLE bridge; no Gazebo sim |
-| Arch Linux | Lyrical in an Ubuntu 26.04 distrobox (`--arch4edu`: ROS 2 from arch4edu, no Gazebo) | as Ubuntu 26.04; BLE inside the box not yet checked |
+| Arch Linux | Lyrical in an Ubuntu 26.04 distrobox (`--arch4edu`: ROS 2 from arch4edu, no Gazebo) | as Ubuntu 26.04; host BlueZ reached over `/run/host/run/dbus/system_bus_socket` |
 | Any Linux, `--no-ros` | none | editor, Setup, Vision, Teams, 2D chase, Logs |
 | Windows 11 | Lyrical (official binary, pixi) | the app and the robot console; no Gazebo or gamepads |
 | Windows 10, or `ROBOGAME_NO_ROS=1` | none | the same as `--no-ros` |
@@ -1468,8 +1468,17 @@ are matched again. Each robot the bridge finds is listed straight away,
 as is one found by a bridge run in a terminal (it takes the robot's
 `/robot_N/cmd_vel`). Until the arena camera gives it a position it is not
 drawn on the arena and can only be driven by hand: Autonomous is greyed
-out. Checked on 2026-11-04 with the tests (a stand-in ros2 printing the
-bridge's lines), not yet with a real robot or ROS.
+out. If the bridge stops with a non-zero exit code, `ble_bridge.py`
+turns its last output into a plain-language reason (missing
+`arena_perception`, missing `bleak`, D-Bus or BlueZ error, no adapter,
+or permissions), prints it to stderr and the Bridge log, and the Robot
+console, Setup tab and status bar show it next to `Stopped (exit N)`.
+Inside a distrobox without `/run/dbus/system_bus_socket`, both
+`ble_bridge.py` and `scripts/desktop/gamemaster.sh` point
+`DBUS_SYSTEM_BUS_ADDRESS` at `/run/host/run/dbus/system_bus_socket`.
+Checked on 2026-11-28 with `pytest` and against host BlueZ from inside
+the `robogame` distrobox (adapters visible over host D-Bus), not yet
+with a real robot.
 
 Pick a robot in the list, or with keys 1 to 9, and make it Autonomous.
 The console then drives it on `/robot_N/cmd_vel` with `Chaser`, the
