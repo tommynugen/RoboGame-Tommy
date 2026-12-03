@@ -250,12 +250,12 @@ step "System packages"
 case "$pm" in
     apt) pkg_refresh
          pkg_install git curl ca-certificates python3 python3-venv python3-pip
-         pkg_maybe python3-numpy python3-opencv python3-webview libnotify-bin ;;
+         pkg_maybe python3-numpy python3-opencv python3-webview python3-bleak bluez libnotify-bin ;;
     pacman) pkg_refresh
             pkg_install git curl python python-pip
-            pkg_maybe python-numpy libnotify ;;
+            pkg_maybe python-numpy python-bleak bluez-utils libnotify ;;
     dnf) pkg_install git curl python3 python3-pip
-         pkg_maybe python3-numpy python3-opencv python3-pywebview libnotify ;;
+         pkg_maybe python3-numpy python3-opencv python3-pywebview python3-bleak bluez libnotify ;;
     *) has git && has python3 || die "Install git and python3, then run this again." ;;
 esac
 

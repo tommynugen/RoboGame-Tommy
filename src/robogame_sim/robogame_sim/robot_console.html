@@ -475,9 +475,11 @@ function renderBridge() {
   }
   const count = Object.values(bridge.robots)
     .filter(link => link === "connected").length;
+  const failed = bridge.exit != null && bridge.exit !== 0 && bridge.exit !== -2;
   const text = {
-    stopped: bridge.exit != null && bridge.exit !== 0 && bridge.exit !== -2 ?
-      `Stopped (exit ${bridge.exit})` : "Stopped",
+    stopped: failed
+      ? `Stopped (exit ${bridge.exit})${bridge.error ? `: ${bridge.error}` : ""}`
+      : "Stopped",
     starting: "Starting…",
     searching: "Searching for robots…",
     found: `${count} robot${count === 1 ? "" : "s"} connected`,
@@ -485,11 +487,12 @@ function renderBridge() {
   }[bridge.state] || bridge.state;
   document.getElementById("bridge-state").textContent = text;
   dot.className = "dot" + (bridge.state === "found" ? " on" :
-    bridge.state === "lost" ? " bad" : "");
+    (bridge.state === "lost" || (bridge.state === "stopped" && failed)) ? " bad" : "");
   button.disabled = false;
   button.textContent = bridge.running ? "Stop" : "Start";
-  error.hidden = !bridge.error;
-  error.textContent = bridge.error;
+  const showError = Boolean(bridge.error) && !(bridge.state === "stopped" && failed);
+  error.hidden = !showError;
+  error.textContent = showError ? bridge.error : "";
 }
 
 // -- the board ---------------------------------------------------------------
