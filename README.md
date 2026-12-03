@@ -786,8 +786,8 @@ boxes named, corners placed by hand on the tagless test camera giving the
 expected count and score and winning over corner tags until Reset to
 tags, undo and redo with a slider drag as one step, presets saved, read
 back by a fresh app and loaded, counts tapped by hand while the camera's
-count is ignored, and the new routes over HTTP) and the whole suite (371
-passed with OpenCV 5.1, 348 without). Clicked through in headless Chromium on the app
+count is ignored, and the new routes over HTTP) and the whole suite (378
+passed with OpenCV 5.1, 355 without, after #65). Clicked through in headless Chromium on the app
 (no ROS) with the new **Test camera, no tags**, at 1600 x 900 and
 1280 x 720 with no page scrolling: corners 1 to 4 clicked and corner 3
 dragged; Zone 1 dragged onto a red token (its count and score went up),
