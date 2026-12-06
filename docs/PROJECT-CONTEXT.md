@@ -6,18 +6,6 @@ What Tommy has said about this project, newest last. If two entries disagree, th
 
 _Summary of older entries, kept current. Their full text is in `docs/PROJECT-CONTEXT-ARCHIVE.md`._
 
-### Goals
-- MVP: team sign-up by QR code; track each team's name, zone multiplier and token value assignments.
-- Score every team from camera vision: zones 1/2/3, bases, arena corners, and tokens tracked by colour over zones.
-- Manual override: enter token counts per colour per zone.
-- Track robots without AprilTags or colours, with a stable ID per robot.
-- Proof of concept: the real robot drives to each arena corner on its own, using camera position.
-- Phone view: live arena labels for team phones, plus a watch-only spectator view.
-- Later: mockup arenas and Gazebo sim, chase scripts, CAD robot drop-in, 2D gamerule sims, YOLO detector.
-
-### Decisions
-- Vision/Scoring rework (PR #66): camera feed fills the view, with a slim side panel of sliders and no scrolling.
-- Corners: click 1–4 on the feed in order, then drag to fine-tune. Hand-placed corners win over AprilTags; "Reset to tags" restores them.
 - Zones 1–3, bases, arena corners and other areas (2x, decoy, no-score) are draggable, rotatable rectangles with corner handles.
 - Token colours: click a token to sample it, then tune hue and tolerance with sliders.
 - Live feedback: detected tokens outlined in their colour, with per-zone counts on the feed.
@@ -33,13 +21,9 @@ _Summary of older entries, kept current. Their full text is in `docs/PROJECT-CON
 - Drive-to-corners is started from a Robot console button or a ROS 2 command. No controller.
 - Build order: 60 fps camera → arena/zone lock → tagless robot tracking → CPU vs player → drive-to-corners → phone view → YOLO.
 - Arena autonomy phases are built directly, with no mockup, on Antigravity (Gemini pool) instead of Claude.
-
-### Constraints
 - No hard deadline. Build it properly and don't rush for Dec 7.
 - Vision/Scoring rework: build straight, no mockup.
 - Team phones join via the existing sign-up QR (teams.html / teams.py). Spectators use a separate QR.
-
-### People
 - Tommy: author of the requirements and decisions.
 
 ## Capstone: RoboGame Arena (ME capstone 2026-27)
