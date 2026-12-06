@@ -20,6 +20,7 @@ Tracked tasks and features for the senior design capstone. Items here show up in
 - [ ] Verify the Arch install on the Arch PC: ./install.sh (distrobox robogame box), build, pytest, Gamemaster and a headless Gazebo run; note results in README (replaces the earlier Docker item) (builds on #59: extend what shipped, don't rebuild it) (builds on #65: extend what shipped, don't rebuild it)
 - [ ] Robot lab: export a URDF/SDF from a lab robot so it can spawn in Gazebo, and test it in the 3D sim (STL/OBJ/3MF/STEP drop-in and 2D sim done in #56; STEP still untested with real cadquery)
 - [ ] Roll the Scoring tab's control style (controls.js sliders with tap-to-type, drag on the picture or plan) out to the other Gamemaster tabs: Teams (token values, multipliers, match length), Arena editor, Robot console, Chase, Robot lab, and the Vision tab's Tokens card; rename the Teams and How-to "Big screen" buttons to match the Scoring tab's Scoreboard (builds on controls.js: reuse it, don't rebuild) (builds on #65: extend what shipped, don't rebuild it)
+- [ ] Mockup: tagless arena tracking, CPU vs player robots, drive-to-corners and the phone live view (docs/mockups/arena-autonomy/index.html)
 
 ## Capstone: Later
 

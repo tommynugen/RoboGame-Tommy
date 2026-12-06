@@ -104,3 +104,9 @@ _Summary of older entries, kept current. Their full text is in `docs/PROJECT-CON
 **Decided (Tommy, Dec 6):**
 - Autonomous vs manual robots: each robot gets its ID and type (CPU or player) from the base it starts on. When tracking is unsure (after a collision or a lost track), the CPU robot does a tiny wiggle so the camera can confirm which robot it is.
 - New phase, phone view: phones that joined through the team sign-up QR (teams.html / teams.py) get a live arena view with labels on top (tokens, their own robot, other robots, zones, live score). The gamemaster app has switches to turn each label on or off, and changes reach phones straight away.
+
+**Phone view decisions (Tommy, Dec 6):**
+- Background: both live camera video (cropped and straightened to the arena) and a drawn top-down map. The gamemaster picks which one.
+- Label switches in the gamemaster app: Tokens, Own robot, Other robots, Scores. One global set, with an optional override per team. Changes reach phones straight away.
+- Spectators: a separate spectator QR gives a watch-only view with no team highlight. Team phones join through the existing sign-up QR (teams.html / teams.py).
+- Full build order: 1) 60 fps camera, 2) arena/zone lock (picture matching, wall detection as backup, AprilTags as optional fallback), 3) robot tracking without tags (difference from the empty arena, heading from shape + direction of travel), 4) CPU vs player robots told apart (starting base + wiggle check), 5) drive-to-corners (Robot console button + ROS 2 command), 6) phone view. Later: YOLO detector.
