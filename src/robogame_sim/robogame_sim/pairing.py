@@ -27,7 +27,7 @@ import subprocess
 import threading
 import time
 
-from robogame_sim import gamepads
+from robogame_sim import ble_bridge, gamepads
 
 SCAN_TIME = 15.0  # s, a scan for new controllers
 PAIR_WAIT = 20.0  # s, for a removed controller to be seen again
@@ -45,7 +45,8 @@ def run_bluetoothctl(*args, timeout=RUN_TIMEOUT):
     """bluetoothctl's output for one command, or "" when it fails."""
     try:
         done = subprocess.run(["bluetoothctl", *args], capture_output=True,
-                              text=True, timeout=timeout)
+                              text=True, timeout=timeout,
+                              env=ble_bridge.bridge_env())
     except (OSError, subprocess.TimeoutExpired):
         return ""
     return done.stdout

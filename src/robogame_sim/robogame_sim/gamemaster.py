@@ -95,6 +95,7 @@ from robogame_sim import (app_log, app_window, arena_editor, perception,
                           vision as vision_tab)
 from robogame_sim.chase_runs import ChaseRunner
 from robogame_sim.ble_bridge import BridgeRunner
+from robogame_sim.robot_connect import RobotConnector
 from robogame_sim.robot_lab import RobotLab
 from robogame_sim.sim_server import MatchTab, PAGE as MATCH_PAGE
 from robogame_sim.sim_runner import SimRunner
@@ -160,7 +161,7 @@ the app again. The arena editor works without it.</p>"""
 def handler(console=None, sim=None, book=None, bridge=None, vision=None,
             upkeep=None, chase=None, tags=None, nodes=None, quit=None,
             teams=None, gazebo=None, robots=None, match=None,
-            update=None, scoring=None):
+            update=None, scoring=None, connector=None):
     """A request handler for the app. console is the RobotConsole node, or
     None to serve the editor alone. sim is the SimRunner behind the
     editor's Launch buttons, or None for none. book is the LogBook the
@@ -186,6 +187,10 @@ def handler(console=None, sim=None, book=None, bridge=None, vision=None,
     robots = robots or RobotLab(book)
     match = match or MatchTab()
     scoring = scoring or scoring_tab.Scoring(vision, teams, book)
+    if connector is None and bridge is not None:
+        connector = RobotConnector(
+            bridge=bridge, console=console, vision=vision,
+            tags=tags, book=book)
     if console is not None:
         from robogame_sim import robot_console
         console_page = robot_console.PAGE
@@ -297,6 +302,7 @@ def handler(console=None, sim=None, book=None, bridge=None, vision=None,
                 ("sim", lambda: sim and sim.get(path)),
                 ("sim", lambda: gazebo.get(self.path)),
                 ("bridge", lambda: bridge and bridge.get(path)),
+                ("bridge", lambda: connector and connector.get(path)),
                 ("upkeep", lambda: upkeep and upkeep.get(path)),
                 ("vision", lambda: vision.get(path)),
                 ("vision", lambda: tags.get(path)),
@@ -367,6 +373,8 @@ def handler(console=None, sim=None, book=None, bridge=None, vision=None,
                 ("sim", lambda: sim and sim.post(path, self.read_body)),
                 ("sim", lambda: gazebo.post(path, self.read_body)),
                 ("bridge", lambda: bridge and bridge.post(
+                    path, self.read_body)),
+                ("bridge", lambda: connector and connector.post(
                     path, self.read_body)),
                 ("upkeep", lambda: upkeep and upkeep.post(
                     path, self.read_body)),
@@ -698,13 +706,15 @@ def main(args=None):
     sim = SimRunner()
     book.follow("sim", sim.log)
     bridge = BridgeRunner(book=book)
-    if console is not None:
-        console.bridge = bridge
     vision = vision_tab.Vision(book)
     tags = perception.TagRobots(
         side=lambda: vision.settings["arena_cm"], book=book)
     nodes = perception.Perception(book=book)
+    connector = RobotConnector(
+        bridge=bridge, console=console, vision=vision, tags=tags, book=book)
     if console is not None:
+        console.bridge = bridge
+        console.connector = connector
         vision.attach(console)
         tags.attach(console)
         nodes.attach(console)
@@ -733,7 +743,7 @@ def main(args=None):
     server.RequestHandlerClass = handler(console, sim, book, bridge, vision,
                                          upkeep, chase, tags, nodes,
                                          quitting.set, teams, update=update,
-                                         scoring=scoring)
+                                         scoring=scoring, connector=connector)
     server.daemon_threads = True
     threading.Thread(target=server.serve_forever, daemon=True).start()
     say(book, f"RoboGame Gamemaster on {url}, saving layouts to "
@@ -769,6 +779,7 @@ def main(args=None):
         server.server_close()
         sim.stop()
         chase.stop()
+        connector.stop()
         bridge.stop()
         upkeep.stop()
         scoring.stop()

@@ -204,9 +204,14 @@ class RobotConsole(Node):
         self.override = p["layout"] or None
         # The BridgeRunner the app starts the bridge with, if any.
         self.bridge = None
+        # The RobotConnector behind the one-button Connect robots flow.
+        self.connector = None
         # The camera's robot tags (perception.TagRobots), to show which
         # tag gives each robot its place.
         self.tag_robots = None
+        # Dedicated cmd_vel publishers for short wiggle checks on robots
+        # that are not currently autonomous.
+        self._wiggle_publishers = {}
 
         # The arena in use, and the one loading.
         self.arena_key = None
@@ -548,8 +553,11 @@ class RobotConsole(Node):
         robots = []
         for robot in sorted(self.robots.values(), key=lambda r: r.id):
             colour = COLOURS[robot.id % len(COLOURS)]
+            meta = (self.connector.robot_info(robot.id)
+                    if self.connector is not None else {})
             robots.append({
                 "id": robot.id,
+                "name": meta.get("name", f"Robot {robot.id}"),
                 "colour": "#%02x%02x%02x" % tuple(
                     int(255 * c) for c in colour),
                 "pose": robot.pose,
@@ -560,6 +568,11 @@ class RobotConsole(Node):
                 "drivers": robot.drivers,
                 "controller": self.controller_of(robot.id),
                 "link": robot.link,
+                "address": meta.get("address"),
+                "camera_link": meta.get("camera_link"),
+                "wiggle": meta.get("wiggle"),
+                "calibrated": meta.get("calibrated", False),
+                "calibration": meta.get("calibration"),
                 "tag": (self.tag_robots.tag_of(robot.id)
                         if self.tag_robots is not None else None),
             })
@@ -581,6 +594,8 @@ class RobotConsole(Node):
             and self.manager_process.poll() is None,
             "bridge": (self.bridge.status() if self.bridge is not None
                        else None),
+            "connect": (self.connector.status() if self.connector is not None
+                        else None),
             "arena": {
                 "name": self.arena and self.arena["name"],
                 "source": self.arena and self.arena["source"],
@@ -720,6 +735,26 @@ class RobotConsole(Node):
 
     def arena_drawing(self):
         return self.arena
+
+    def _publish_twist(self, robot_id, linear, angular):
+        rid = int(robot_id)
+        robot = self.robots.get(rid)
+        pub = robot.cmd_publisher if robot is not None else None
+        if pub is None:
+            pub = self._wiggle_publishers.get(rid)
+        if pub is None:
+            pub = self.create_publisher(Twist, f"/robot_{rid}/cmd_vel", 10)
+            self._wiggle_publishers[rid] = pub
+        msg = Twist()
+        msg.linear.x = float(linear)
+        msg.angular.z = float(angular)
+        pub.publish(msg)
+
+    def send_twist(self, robot_id, linear, angular):
+        """Thread-safe one-shot cmd_vel publish for wiggle checks."""
+        ok, err = self.call(self._publish_twist, robot_id, linear, angular)
+        if not ok:
+            raise OSError(err)
 
     def stop_all(self):
         for robot in self.robots.values():

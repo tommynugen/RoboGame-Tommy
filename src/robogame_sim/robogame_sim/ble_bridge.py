@@ -22,6 +22,7 @@ Routes, served by gamemaster.py:
 
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -44,6 +45,10 @@ LINES = (
     (re.compile(r"Connected to robot (\d+)\b"), "connected"),
     (re.compile(r"Robot (\d+) connection failed"), "lost"),
     (re.compile(r"Robot (\d+) disconnected"), "lost"),
+)
+
+ADDRESS_LINE = re.compile(
+    r"(?:Discovered|Connecting to) robot (\d+) at ([0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5})"
 )
 
 # Log prefix from ros2 launch / rclpy lines, stripped for fallback errors.
@@ -135,10 +140,21 @@ def parse(line):
     return None
 
 
+def parse_address(line):
+    """(robot number, MAC address) if line names a robot's BLE address, else None."""
+    match = ADDRESS_LINE.search(line)
+    if match:
+        return int(match.group(1)), match.group(2).upper()
+    return None
+
+
 class BridgeRunner:
-    def __init__(self, launcher="ros2", book=None):
+    def __init__(self, launcher="ros2", book=None, on_event=None,
+                 on_exit=None):
         self.launcher = launcher
         self.book = book
+        self.on_event = on_event
+        self.on_exit = on_exit
         self.process = None
         self.command = None
         self.lock = threading.Lock()
@@ -147,6 +163,7 @@ class BridgeRunner:
     def reset(self):
         self.started = False
         self.links = {}  # robot number: found, connected or lost
+        self.addresses = {}  # robot number: BLE MAC address
         self.error = ""
         self.recent = []  # last output lines, used to explain exit != 0
 
@@ -158,15 +175,19 @@ class BridgeRunner:
         if self.book is not None:
             from robogame_sim.app_log import guess_level
             self.book.add("bridge", line, guess_level(line))
+        addr = parse_address(line)
         with self.lock:
             if line.strip():
                 self.recent.append(line)
                 if len(self.recent) > 40:
                     self.recent = self.recent[-40:]
+            if addr is not None:
+                self.addresses[addr[0]] = addr[1]
         parsed = parse(line)
         if parsed is None:
             return
         event, robot, text = parsed
+        address = None
         with self.lock:
             if event == "started":
                 self.started = True
@@ -177,8 +198,14 @@ class BridgeRunner:
                     text, re.IGNORECASE) else f"BLE scan failed: {text}"
             else:
                 self.links[robot] = event
+                address = self.addresses.get(robot)
                 if event == "connected":
                     self.error = ""
+        if self.on_event is not None and robot is not None:
+            try:
+                self.on_event(event, robot, address)
+            except Exception:
+                pass
 
     def robots(self):
         """{robot number: link state} for the robots the bridge has
@@ -201,12 +228,14 @@ class BridgeRunner:
             return {"running": self.running(), "state": self.state(),
                     "robots": {str(k): v for k, v in
                                sorted(self.links.items())},
+                    "addresses": {str(k): v for k, v in
+                                  sorted(self.addresses.items())},
                     "error": self.error,
                     "command": " ".join(self.command or []),
                     "exit": None if self.process is None
                     else self.process.poll()}
 
-    def start(self, expected_robots=0):
+    def start(self, expected_robots=0, env=None, setup_bash=None):
         expected = int(expected_robots or 0)
         if expected < 0:
             raise ValueError("expected robots cannot be below 0")
@@ -216,16 +245,22 @@ class BridgeRunner:
         with self.lock:
             if self.running():
                 raise ValueError("the bridge is already running")
-            command = [self.launcher, "launch", "arena_perception",
-                       "bridge.launch.py", f"expected_robots:={expected}"]
+            base_cmd = [self.launcher, "launch", "arena_perception",
+                        "bridge.launch.py", f"expected_robots:={expected}"]
+            if setup_bash and os.path.isfile(setup_bash) and self.launcher == "ros2":
+                quoted = " ".join(shlex.quote(a) for a in base_cmd)
+                command = ["bash", "-c",
+                           f"source {shlex.quote(setup_bash)} && exec {quoted}"]
+            else:
+                command = base_cmd
             # Python buffers a pipe's output, which would hold the lines
             # back until it filled. Inside a distrobox, also point D-Bus at
             # the host's system bus socket so BlueZ is reachable.
-            env = bridge_env()
+            run_env = bridge_env(env)
             self.process = subprocess.Popen(
                 command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                stdin=subprocess.DEVNULL, start_new_session=True, env=env)
-            self.command = command
+                stdin=subprocess.DEVNULL, start_new_session=True, env=run_env)
+            self.command = base_cmd
             self.reset()
         threading.Thread(target=self.read, args=(self.process,),
                          daemon=True).start()
@@ -250,6 +285,11 @@ class BridgeRunner:
                        if failed and reason
                        else f"The bridge stopped (exit {code})")
             self.book.add("bridge", message, "warn" if failed else "info")
+        if self.on_exit is not None:
+            try:
+                self.on_exit(code, reason)
+            except Exception:
+                pass
 
     def stop(self):
         with self.lock:
