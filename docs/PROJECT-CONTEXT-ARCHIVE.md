@@ -166,3 +166,42 @@ Other features: mockup arenas and Gazebo sim, chase scripts, CAD robot drop-in, 
 - Undo/redo.
 - Full-screen projector scoreboard toggle.
 - The same slider and drag control style app-wide, starting with Vision/Scoring.
+
+## Archived 2026-12-06 (entries 2026-12-06)
+
+### Summary before this compaction
+
+- **App purpose (Tommy, Dec 2):** automate the game and simulate different gamerules. For the MVP it matters most for:
+- team signup by QR code;
+- tracking each team's name, zone multiplier and token value assignments;
+- scoring every team from camera vision, where the Vision tab defines zones 1/2/3, bases and corners, and tracks tokens by colour over zones;
+- a manual override, where you enter token counts per colour per zone.
+- Other features: mockup arenas and Gazebo sim, chase scripts, CAD robot drop-in, 2D gamerule sims.
+- **Known gaps:** zone assignment doesn't work yet, and the current build is hardcoded to need the corner AprilTags.
+- **Desired UX:**
+- click on the camera feed to mark corners 1–4 and zones;
+- drag zone hitboxes, corners and token settings directly on the feed;
+- everything adjustable and intuitive, with sliders and draggable bounding boxes instead of typed numbers and +/- buttons;
+- no scrolling away from the feed to change values: edit everything while still seeing the camera.
+- **Vision/Scoring rework decisions (Dec 2, no mockup, build straight):**
+- Layout: the camera feed fills the view, with a slim side panel of sliders and no scrolling.
+- Corners: click 1–4 on the feed in order, then drag to fine-tune. Use AprilTags when seen; hand-placed items win; Reset to tags restores them.
+- Draggable on the feed: rotatable rectangles with corner handles for zones 1–3, bases, arena corners and other areas (2x, decoy, no-score).
+- Token colours: click a token to sample it, then tune hue and tolerance with sliders.
+- Live feedback: detected tokens outlined in their colour, with per-zone counts on the feed.
+- Values: sliders, plus tap the number to type it exactly.
+- Saving: auto-save, plus named presets you can reload.
+- Manual override: a toggle on the same screen to tap counts per zone on the feed.
+- Undo/redo.
+- Full-screen projector scoreboard toggle.
+- The same slider and drag control style app-wide, starting with Vision/Scoring.
+
+### 2026-12-06
+
+**Arena autonomy & tagless tracking plan (Tommy, Dec 6):**
+- Camera: run at the camera's full 60 fps (ask for MJPG, read frames on their own thread, do the vision work separately).
+- Arena + zones: set by hand on the feed (builds on the PR #66 Vision/Scoring rework) and kept in place if the camera gets nudged. Picture matching against a saved reference comes first, rectangle/wall detection is the backup. AprilTags stay as an optional fallback, never required.
+- Robots: tracked without tags or colours by how they differ from the empty arena, with an ID that follows each robot frame to frame. Heading comes from shape plus direction of travel. A trained AI detector (YOLO) is a later item.
+- Autonomous vs manual robots must be told apart (method being decided; proposed: starting base + wiggle check).
+- Proof of concept: the real robot drives to each arena corner on its own using camera position, started from a Robot console button or a ROS 2 command. No controller.
+- No deadline: build it properly, not rushed for Dec 7.
