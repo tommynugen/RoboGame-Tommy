@@ -64,7 +64,7 @@ def test_camera_choices_keep_the_one_in_use(monkeypatch):
         ["0", "rtsp://cam/1", "test", "test-notags"]
 
 
-cv2 = pytest.importorskip("cv2")
+need_cv2 = pytest.mark.skipif(vision.cv2 is None, reason="OpenCV not installed")
 
 
 def square(x, y, size, turned=False):
@@ -73,6 +73,7 @@ def square(x, y, size, turned=False):
     return points[1:] + points[:1] if turned else points
 
 
+@need_cv2
 def test_positions_in_cm():
     settings = dict(vision.DEFAULTS, corner_push=0, arena_cm=100)
     corners = [square(990, 590, 20), square(990, 90, 20), square(90, 90, 20),
@@ -87,6 +88,7 @@ def test_positions_in_cm():
     assert robot["yaw"] == pytest.approx(90)  # top edge points down, +y
 
 
+@need_cv2
 def test_test_camera_finds_its_tags():
     seen = vision.Vision()
     seen.change({"source": "test", "width": 640, "height": 480})
@@ -112,6 +114,7 @@ def test_test_camera_finds_its_tags():
     assert not seen.state()["running"]
 
 
+@need_cv2
 def test_routes():
     server = ThreadingHTTPServer(("127.0.0.1", 0), None)
     seen = vision.Vision()
@@ -149,3 +152,108 @@ def test_routes():
         seen.stop()
         server.shutdown()
         server.server_close()
+
+
+def test_open_camera_requests_mjpg_before_size_and_fps(monkeypatch):
+    calls = []
+
+    class FakeCapture:
+        def __init__(self, *args):
+            self.args = args
+
+        def isOpened(self):
+            return True
+
+        def set(self, prop, value):
+            calls.append((prop, value))
+            return True
+
+    if vision.cv2 is None:
+        fake_cv2 = SimpleNamespace(
+            CAP_V4L2=200, CAP_PROP_FOURCC=6, CAP_PROP_FRAME_WIDTH=3,
+            CAP_PROP_FRAME_HEIGHT=4, CAP_PROP_FPS=5, CAP_PROP_BUFFERSIZE=38,
+            VideoWriter_fourcc=lambda *c: "".join(c),
+            VideoCapture=FakeCapture,
+        )
+        monkeypatch.setattr(vision, "cv2", fake_cv2)
+    else:
+        monkeypatch.setattr(vision.cv2, "VideoCapture", FakeCapture)
+    vision.open_camera(dict(vision.DEFAULTS, source="0", width=1280,
+                            height=720, fps=60))
+    props = [prop for prop, _ in calls]
+    values = dict(calls)
+    fourcc = vision.cv2.CAP_PROP_FOURCC
+    assert fourcc in props
+    assert values[fourcc] == vision.cv2.VideoWriter_fourcc(*"MJPG")
+    assert values[vision.cv2.CAP_PROP_FRAME_WIDTH] == 1280
+    assert values[vision.cv2.CAP_PROP_FRAME_HEIGHT] == 720
+    assert values[vision.cv2.CAP_PROP_FPS] == 60
+    assert props.index(fourcc) < props.index(vision.cv2.CAP_PROP_FRAME_WIDTH)
+    assert props.index(fourcc) < props.index(vision.cv2.CAP_PROP_FRAME_HEIGHT)
+    assert props.index(fourcc) < props.index(vision.cv2.CAP_PROP_FPS)
+
+
+def test_reader_delivers_frames_while_slow_vision_runs(monkeypatch):
+    if vision.cv2 is None:
+        fake_cv2 = SimpleNamespace(
+            __version__="stub",
+            IMWRITE_JPEG_QUALITY=1,
+            imencode=lambda ext, img, q: (
+                True, SimpleNamespace(tobytes=lambda: b"\xff\xd8fake")),
+        )
+        monkeypatch.setattr(vision, "cv2", fake_cv2)
+        monkeypatch.setattr(vision, "Detector", lambda s: object())
+        sample_frame = SimpleNamespace(shape=(120, 160, 3),
+                                       copy=lambda: sample_frame)
+    else:
+        import numpy as np
+        sample_frame = np.zeros((120, 160, 3), np.uint8)
+
+    class FastCamera:
+        def __init__(self):
+            self.frame = sample_frame
+            self.reads = 0
+
+        def isOpened(self):
+            return True
+
+        def read(self):
+            self.reads += 1
+            time.sleep(1 / 60)
+            return True, self.frame
+
+        def release(self):
+            pass
+
+    camera = FastCamera()
+    seen = vision.Vision(opener=lambda settings: camera)
+    vision_runs = 0
+    started_vision = threading.Event()
+
+    def slow_process(frame, detector, settings, encode=True):
+        nonlocal vision_runs
+        started_vision.set()
+        time.sleep(0.25)
+        vision_runs += 1
+
+    seen.process = slow_process
+    seen.start()
+    try:
+        assert started_vision.wait(timeout=2)
+        delivered = 0
+        after = 0
+        deadline = time.monotonic() + 0.65
+        while time.monotonic() < deadline:
+            number, jpeg = seen.wait_frame(after, timeout=0.5)
+            if number != after and jpeg:
+                assert jpeg[:2] == b"\xff\xd8"
+                after = number
+                delivered += 1
+        state = seen.state()
+        assert delivered >= 15, f"only {delivered} frames delivered"
+        assert state["fps"] >= 20, f"expected high camera fps, got {state['fps']}"
+        assert vision_runs <= 4, f"slow vision ran too often: {vision_runs}"
+    finally:
+        seen.stop()
+    assert not seen.thread.is_alive()
+    assert not seen.worker.is_alive()

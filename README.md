@@ -1141,13 +1141,25 @@ holds it, the tab shows its tags from `/arena/tags` with no picture.
 Settings, changed while it runs: the arena's side (112 cm, as the node
 has it), how far the corners are pushed out from the corner tags (40 px,
 its `resize_parameter`), the detector's threshold windows and smallest
-tag, the camera's size and frame rate, the picture quality, and what is
+tag, the camera's size and frame rate (defaults to 1280×720 at up to
+60 fps, asking USB cameras for MJPG before size and rate so they are not
+capped at ~10 fps in YUYV), the picture quality, and what is
 drawn, each a slider with its number tapped to type it (as on the
-Scoring tab), then Apply. Save picture downloads the frame. `test` draws
+Scoring tab), then Apply. Camera frames are read on their own thread
+keeping only the latest frame, while tag detection and token counting run
+on a separate worker thread at their own pace so the live feed stays
+smooth and shows the measured camera and vision fps on the tab. Save
+picture downloads the frame. `test` draws
 a made-up arena with tag 5 going round, for trying the tab with no
 camera; `test-notags` (Test camera, no tags) a skewed board with tokens
 and no tags, for setting the arena up by hand. Corners placed by hand on
 the Scoring tab are used here too.
+
+Checked on 2026-12-06: `test_vision.py` verifies MJPG is requested before
+size and fps and that the reader thread keeps delivering frames at full
+rate while slow vision work runs on the worker thread; live Vision tab
+checked against a running Gamemaster server for the fps readout and
+smooth MJPEG feed.
 
 Needs OpenCV with aruco (`sudo apt install python3-opencv`); without it
 the tab says so and still shows `/arena/tags`. `vision.py` does this:

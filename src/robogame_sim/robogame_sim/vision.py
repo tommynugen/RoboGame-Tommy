@@ -54,7 +54,7 @@ DEFAULTS = {
     "source": "0",
     "width": 1280,
     "height": 720,
-    "fps": 30,
+    "fps": 60,
     # The arena's side in cm, between the corner points.
     "arena_cm": 112.0,
     # How far in px the arena's corners are pushed out from the corner
@@ -240,9 +240,10 @@ class TestCamera:
     tags=False, no tags: a dark board seen a little from the side, its
     corners to be clicked by hand."""
 
-    def __init__(self, width, height, tags=True):
+    def __init__(self, width, height, tags=True, fps=30):
         self.width, self.height = width, height
         self.with_tags = tags
+        self.fps = max(1, int(fps))
         self.start = time.monotonic()
         dictionary = cv2.aruco.getPredefinedDictionary(
             cv2.aruco.DICT_APRILTAG_25h9)
@@ -285,7 +286,7 @@ class TestCamera:
         for (u, v), colour in TEST_TOKENS:
             centre = (int(margin + u * across), int(margin + v * down))
             cv2.circle(frame, centre, max(4, self.size // 5), colour, -1)
-        time.sleep(1 / 30)
+        time.sleep(1 / self.fps)
         return True, frame
 
     def plain_corners(self):
@@ -310,7 +311,7 @@ class TestCamera:
             cv2.circle(frame, (int(centre[0]), int(centre[1])),
                        max(4, int(min(self.width, self.height) * 0.0095)),
                        colour, -1)
-        time.sleep(1 / 30)
+        time.sleep(1 / self.fps)
         return True, frame
 
     def release(self):
@@ -359,7 +360,7 @@ def open_camera(settings):
     source = settings["source"]
     if source in ("test", "test-notags"):
         return TestCamera(settings["width"], settings["height"],
-                          tags=source == "test")
+                          tags=source == "test", fps=settings["fps"])
     if source.isdigit():
         camera = cv2.VideoCapture(int(source), getattr(cv2, "CAP_V4L2", 0))
     else:
@@ -368,9 +369,14 @@ def open_camera(settings):
         raise RuntimeError(
             f"could not open camera {source}. Is apriltag_node or another "
             "program using it?")
+    # Ask for MJPG before size and rate: USB cameras otherwise default to
+    # uncompressed YUYV, which caps 1280x720 at about 10 fps.
+    camera.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
     camera.set(cv2.CAP_PROP_FRAME_WIDTH, settings["width"])
     camera.set(cv2.CAP_PROP_FRAME_HEIGHT, settings["height"])
     camera.set(cv2.CAP_PROP_FPS, settings["fps"])
+    if hasattr(cv2, "CAP_PROP_BUFFERSIZE"):
+        camera.set(cv2.CAP_PROP_BUFFERSIZE, 1)
     return camera
 
 
@@ -391,9 +397,13 @@ class Vision:
         self.tags_from = None  # "camera" or "topic"
         self.corners = None
         self.fps = 0.0
+        self.vision_fps = 0.0
         self.error = None
         self.thread = None
+        self.worker = None
         self.running = threading.Event()
+        self._jpeg_cache = None
+        self._clean_cache = None
         self.publish = None
         self.topic_count = 0
         # Token counting: the colours and zones, whether it runs, what it
@@ -475,34 +485,48 @@ class Vision:
         self.error = None
         self.thread = threading.Thread(target=self.loop, args=(camera,),
                                        daemon=True)
+        self.worker = threading.Thread(target=self.worker_loop, daemon=True)
         self.thread.start()
+        self.worker.start()
         self.say(f"camera {self.settings['source']} started")
 
     def stop(self):
         if not self.running.is_set():
             return
         self.running.clear()
+        with self.new_frame:
+            self.new_frame.notify_all()
         if self.thread is not None:
             self.thread.join(timeout=2)
+        if self.worker is not None:
+            self.worker.join(timeout=2)
         self.say("camera stopped")
 
     def loop(self, camera):
-        settings, detector = None, None
+        """Reads frames from the camera at full speed, keeping only the
+        latest raw frame so slow vision work cannot stall the feed."""
         last, frames = time.monotonic(), 0
         try:
             while self.running.is_set():
                 ok, frame = camera.read()
                 if not ok:
                     raise RuntimeError("the camera stopped giving frames")
-                if settings is not self.settings:
-                    settings = self.settings
-                    detector = Detector(settings)
-                self.process(frame, detector, settings)
+                height, width = frame.shape[:2]
                 frames += 1
                 now = time.monotonic()
-                if now - last >= 1.0:
-                    self.fps = round(frames / (now - last), 1)
+                fps = None
+                if now - last >= 0.5:
+                    fps = round(frames / (now - last), 1)
                     last, frames = now, 0
+                with self.new_frame:
+                    self.raw = frame
+                    self.frame_size = [width, height]
+                    self.frame_number += 1
+                    self._jpeg_cache = None
+                    self._clean_cache = None
+                    if fps is not None:
+                        self.fps = fps
+                    self.new_frame.notify_all()
         except Exception as error:  # shown on the tab
             self.error = str(error)
             self.say(f"camera: {error}", "error")
@@ -513,25 +537,65 @@ class Vision:
             with self.new_frame:
                 self.new_frame.notify_all()
 
-    def process(self, frame, detector, settings):
-        """Finds the tags in frame, publishes them and keeps the drawn
-        picture."""
+    def worker_loop(self):
+        """Runs tag detection and token counting on the latest frame at
+        its own pace, skipping intermediate frames while busy."""
+        settings, detector = None, None
+        last_seen = 0
+        last, frames = time.monotonic(), 0
+        try:
+            while self.running.is_set():
+                with self.new_frame:
+                    self.new_frame.wait_for(
+                        lambda: self.frame_number != last_seen
+                        or not self.running.is_set(),
+                        0.5)
+                    if not self.running.is_set():
+                        break
+                    if self.frame_number == last_seen or self.raw is None:
+                        continue
+                    last_seen = self.frame_number
+                    frame = self.raw
+                    current = self.settings
+                if settings is not current:
+                    settings = current
+                    detector = Detector(settings)
+                self.process(frame, detector, settings, encode=False)
+                frames += 1
+                now = time.monotonic()
+                if now - last >= 0.5:
+                    self.vision_fps = round(frames / (now - last), 1)
+                    last, frames = now, 0
+        except Exception as error:
+            self.say(f"vision worker: {error}", "error")
+        finally:
+            self.vision_fps = 0.0
+
+    def process(self, frame, detector, settings, encode=True):
+        """Finds the tags in frame, publishes them and keeps the latest
+        detections. When encode is True (direct calls in tests), also
+        stores the raw frame and drawn JPEG."""
         grey = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
         corners_px, ids = detector.find(grey)
         tags, corners = tags_from_corners(corners_px, ids, settings)
-        # Tokens are counted on the picture as it came, not on the tag
-        # marks drawn over it (red dots and labels would count as red).
-        self.raw = frame.copy()
-        quality = [cv2.IMWRITE_JPEG_QUALITY, settings["jpeg_quality"]]
-        clean = cv2.imencode(".jpg", self.raw, quality)[1].tobytes() \
-            if self.clean_viewers > 0 else None
-        hand = self.hand_corners
-        height, width = frame.shape[:2]
-        draw(frame, tags, hand_points(hand, width, height) if hand
-             else corners, settings)
-        counts, found = self.count_tokens(frame, corners, settings, tags,
-                                          clean=self.raw)
-        ok, jpeg = cv2.imencode(".jpg", frame, quality)
+        if encode:
+            # Tokens are counted on the picture as it came, not on the tag
+            # marks drawn over it (red dots and labels would count as red).
+            self.raw = frame.copy()
+            quality = [cv2.IMWRITE_JPEG_QUALITY, settings["jpeg_quality"]]
+            clean = cv2.imencode(".jpg", self.raw, quality)[1].tobytes() \
+                if self.clean_viewers > 0 else None
+            hand = self.hand_corners
+            height, width = frame.shape[:2]
+            draw(frame, tags, hand_points(hand, width, height) if hand
+                 else corners, settings)
+            counts, found = self.count_tokens(frame, corners, settings, tags,
+                                              clean=self.raw)
+            ok, jpeg = cv2.imencode(".jpg", frame, quality)
+        else:
+            counts, found = self.count_tokens(frame, corners, settings, tags,
+                                              clean=frame, draw=False)
+            ok, jpeg, clean = False, None, None
         if self.publish is not None:
             self.publish(tags)
         with self.new_frame:
@@ -539,18 +603,24 @@ class Vision:
             self.token_counts, self.token_found = counts, found
             self.tags_at = time.monotonic()
             self.tags_from = "camera"
-            if ok:
-                self.jpeg = jpeg.tobytes()
-                self.clean_jpeg = clean
-                self.frame_number += 1
-            self.new_frame.notify_all()
+            if encode:
+                if ok:
+                    self.jpeg = jpeg.tobytes()
+                    self.clean_jpeg = clean
+                    self._jpeg_cache = self.jpeg
+                    self._clean_cache = clean
+                    self.frame_number += 1
+                self.new_frame.notify_all()
+            else:
+                self._jpeg_cache = None
 
-    def count_tokens(self, frame, corners, settings, tags=(), clean=None):
+    def count_tokens(self, frame, corners, settings, tags=(), clean=None,
+                     draw=True):
         """Counts the tokens in frame when that is on, draws them on
-        frame, and tells on_counts the steadied counts. Gives this
-        frame's (counts, found). The arena's last place is used when a
-        corner tag is hidden for a moment (a robot or a hand over it),
-        and the whole picture until the corner tags are first seen.
+        frame when draw is True, and tells on_counts the steadied counts.
+        Gives this frame's (counts, found). The arena's last place is used
+        when a corner tag is hidden for a moment (a robot or a hand over
+        it), and the whole picture until the corner tags are first seen.
         Corners placed by hand win over all of these. Zones linked to a
         tag in tags move with it. clean is the picture to count on, when
         frame has marks drawn on it."""
@@ -584,7 +654,8 @@ class Vision:
         flat = token_count.top_down(frame if clean is None else clean,
                                     matrix, side)
         counts, found = token_count.count_tokens(flat, tokens)
-        token_count.draw_overlay(frame, matrix, tokens, found, counts)
+        if draw:
+            token_count.draw_overlay(frame, matrix, tokens, found, counts)
         self.steady = self.smoother.add(counts)
         if self.on_counts is not None:
             self.on_counts(self.steady)
@@ -601,6 +672,49 @@ class Vision:
             raise ValueError("that is off the picture")
         return found
 
+    def _encode(self, frame, settings, clean, overlay):
+        """Encodes frame to JPEG, drawing the latest overlay when not clean."""
+        if clean:
+            out = frame
+        else:
+            tags, corners, hand, tokens_on, matrix, tokens, found, counts = \
+                overlay
+            arena = hand_points(hand, frame.shape[1], frame.shape[0]) \
+                if hand else corners
+            draw_arena = settings["draw_arena"] and bool(arena)
+            draw_tags = settings["draw_tags"] and bool(tags)
+            draw_tok = tokens_on and matrix is not None
+            if draw_arena or draw_tags or draw_tok:
+                out = frame.copy()
+                draw(out, tags, arena, settings)
+                if draw_tok:
+                    token_count.draw_overlay(out, matrix, tokens, found,
+                                             counts)
+            else:
+                out = frame
+        quality = [cv2.IMWRITE_JPEG_QUALITY, settings["jpeg_quality"]]
+        ok, jpeg = cv2.imencode(".jpg", out, quality)
+        return jpeg.tobytes() if ok else None
+
+    def _snapshot(self, clean=False):
+        """Returns (frame_number, cached_jpeg, raw, settings, overlay)."""
+        cached = self._clean_cache if clean else self._jpeg_cache
+        if cached is not None:
+            return self.frame_number, cached, None, None, None
+        frame = self.raw
+        if frame is None:
+            return self.frame_number, None, None, None, None
+        settings = self.settings
+        overlay = None
+        if not clean:
+            tokens_on = self.tokens_on
+            tokens = dict(self.tokens, zones=self.live_zones) \
+                if tokens_on else None
+            overlay = (self.tags, self.corners, self.hand_corners, tokens_on,
+                       self.view_matrix, tokens, self.token_found,
+                       self.token_counts)
+        return self.frame_number, None, frame, settings, overlay
+
     def wait_frame(self, after, timeout=2.0, clean=False):
         """The next JPEG after frame number after: (number, jpeg), or
         (after, None) when none came. clean: the picture with nothing
@@ -611,7 +725,22 @@ class Vision:
                 timeout)
             if self.frame_number == after:
                 return after, None
-            return self.frame_number, self.clean_jpeg if clean else self.jpeg
+            number, cached, frame, settings, overlay = self._snapshot(clean)
+        if cached is not None:
+            return number, cached
+        if frame is None:
+            return number, None
+        jpeg = self._encode(frame, settings, clean, overlay)
+        if jpeg is not None:
+            with self.lock:
+                if self.frame_number == number:
+                    if clean:
+                        self._clean_cache = jpeg
+                        self.clean_jpeg = jpeg
+                    else:
+                        self._jpeg_cache = jpeg
+                        self.jpeg = jpeg
+        return number, jpeg
 
     # The page
 
@@ -625,6 +754,7 @@ class Vision:
                 "running": self.running.is_set(),
                 "source": self.settings["source"],
                 "fps": self.fps,
+                "vision_fps": self.vision_fps,
                 "error": self.error,
                 "tags_from": self.tags_from if tags else None,
                 "tags_age": None if age is None else round(age, 2),
@@ -701,9 +831,23 @@ class Vision:
         if path == "/api/vision/cameras":
             return 200, {"cameras": self.cameras()}
         if path == "/vision/frame.jpg":
-            if self.jpeg is None:
-                return 404, {"error": "no picture yet"}
-            return 200, self.jpeg, "image/jpeg"
+            with self.lock:
+                number, cached, frame, settings, overlay = \
+                    self._snapshot(clean=False)
+                fallback = self.jpeg
+            if cached is not None:
+                return 200, cached, "image/jpeg"
+            if frame is not None:
+                jpeg = self._encode(frame, settings, False, overlay)
+                if jpeg is not None:
+                    with self.lock:
+                        if self.frame_number == number:
+                            self._jpeg_cache = jpeg
+                            self.jpeg = jpeg
+                    return 200, jpeg, "image/jpeg"
+            if fallback is not None:
+                return 200, fallback, "image/jpeg"
+            return 404, {"error": "no picture yet"}
         return None
 
     def post(self, path, read_body):
