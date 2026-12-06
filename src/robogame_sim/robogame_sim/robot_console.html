@@ -217,6 +217,18 @@
                 white-space: pre-wrap; margin: 6px 0 0; }
   #bridge-row { display: flex; align-items: center; gap: 6px; }
   #bridge-row #bridge-state { flex: 1; font-size: 13px; }
+  #connect-btn { width: 100%; margin-bottom: 8px; }
+  .check-list { list-style: none; margin: 8px 0 0; padding: 0;
+                font-size: 12.5px; display: flex; flex-direction: column;
+                gap: 4px; }
+  .check-list li { display: flex; align-items: flex-start; gap: 6px;
+                   color: var(--muted); }
+  .check-list li.err { color: var(--bad); }
+  .check-list .dot { margin: 5px 0 0; flex: none; }
+  .next-step { margin: 8px 0 0; padding: 8px 10px; border-radius: 6px;
+               background: var(--bad-soft); border: 1px solid var(--bad);
+               color: var(--ink); font-size: 12.5px; }
+  .next-step strong { display: block; margin-bottom: 2px; color: var(--bad); }
 
   .title { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
   .title h3 { margin: 0; font-size: 16px; }
@@ -275,17 +287,23 @@
 
 <main>
   <div class="column" id="left">
-    <section class="panel">
-      <h2>BLE bridge</h2>
+    <section class="panel" id="connect-panel">
+      <h2>Connect robots</h2>
+      <button class="primary" id="connect-btn"
+              title="Check Bluetooth, ROS and arena_perception, start the BLE bridge, auto-reconnect, and wiggle robots for the camera">
+        Connect robots</button>
       <div id="bridge-row">
         <span class="dot" id="bridge-dot"></span>
         <span id="bridge-state">…</span>
-        <button id="bridge-button"
-                title="Start or stop the real robots' BLE bridge">Start</button>
+        <button id="bridge-button" hidden
+                title="Stop the BLE bridge and auto-reconnect">Stop</button>
       </div>
       <p class="warn" id="bridge-error" hidden></p>
-      <p class="note">Connects the real robots. Its output is on the
-        Logs tab, under Bridge.</p>
+      <div class="next-step" id="connect-next" hidden></div>
+      <ul class="check-list" id="connect-checks" hidden></ul>
+      <p class="note">Fixes Bluetooth/ROS/arena_perception issues it can,
+        auto-reconnects dropped robots, and wiggles each for the camera.
+        Output is on the Logs tab, under Bridge.</p>
     </section>
     <section class="panel">
       <h2>Robots</h2>
@@ -454,45 +472,103 @@ async function send(path, body) {
 const changeRobot = (id, body) => send(`/api/robots/${id}`, body);
 document.getElementById("add-robot").addEventListener(
   "click", () => send("/api/robots/add", {}));
+document.getElementById("connect-btn").addEventListener("click", () =>
+  send("/api/connect", {}));
 document.getElementById("bridge-button").addEventListener("click", () =>
-  state && state.bridge && state.bridge.running ?
-    send("/api/bridge/stop", {}) : send("/api/bridge", {}));
+  send(state && state.connect ? "/api/connect/stop" : "/api/bridge/stop", {}));
 
-// -- the BLE bridge -----------------------------------------------------------
+// -- the BLE bridge & Connect robots -----------------------------------------
 
 const LINKS = { found: "found, connecting", connected: "connected",
-                lost: "lost, waiting for it", bridge: "on the bridge" };
+                lost: "lost, reconnecting", bridge: "on the bridge" };
 
 function renderBridge() {
-  const bridge = state.bridge;
-  const button = document.getElementById("bridge-button");
+  const connect = state.connect;
+  const bridge = (connect && connect.bridge) || state.bridge;
+  const connectBtn = document.getElementById("connect-btn");
+  const stopBtn = document.getElementById("bridge-button");
   const dot = document.getElementById("bridge-dot");
-  const error = document.getElementById("bridge-error");
-  if (!bridge) {
-    document.getElementById("bridge-state").textContent = "Not available";
-    button.disabled = true;
+  const stateEl = document.getElementById("bridge-state");
+  const errorEl = document.getElementById("bridge-error");
+  const nextEl = document.getElementById("connect-next");
+  const checksEl = document.getElementById("connect-checks");
+
+  if (!connect && !bridge) {
+    stateEl.textContent = "Not available";
+    connectBtn.disabled = true;
+    stopBtn.hidden = true;
     return;
   }
-  const count = Object.values(bridge.robots)
+
+  const robotsMap = (bridge && bridge.robots) || {};
+  const count = Object.values(robotsMap)
     .filter(link => link === "connected").length;
-  const failed = bridge.exit != null && bridge.exit !== 0 && bridge.exit !== -2;
-  const text = {
-    stopped: failed
-      ? `Stopped (exit ${bridge.exit})${bridge.error ? `: ${bridge.error}` : ""}`
-      : "Stopped",
-    starting: "Starting…",
-    searching: "Searching for robots…",
-    found: `${count} robot${count === 1 ? "" : "s"} connected`,
-    lost: "Lost its robots, searching again…",
-  }[bridge.state] || bridge.state;
-  document.getElementById("bridge-state").textContent = text;
-  dot.className = "dot" + (bridge.state === "found" ? " on" :
-    (bridge.state === "lost" || (bridge.state === "stopped" && failed)) ? " bad" : "");
-  button.disabled = false;
-  button.textContent = bridge.running ? "Stop" : "Start";
-  const showError = Boolean(bridge.error) && !(bridge.state === "stopped" && failed);
-  error.hidden = !showError;
-  error.textContent = showError ? bridge.error : "";
+  const phase = connect ? connect.phase : (bridge.running ? bridge.state : "idle");
+  const running = connect ? connect.running : bridge.running;
+  const failed = bridge && bridge.exit != null && bridge.exit !== 0 && bridge.exit !== -2;
+
+  let text = "Ready to connect";
+  if (phase === "checking") text = "Checking Bluetooth, ROS & packages…";
+  else if (phase === "syncing") text = "Syncing & rebuilding arena_perception…";
+  else if (phase === "starting") text = "Starting BLE bridge…";
+  else if (phase === "wiggling" && connect && connect.wiggling != null)
+    text = `Wiggling robot ${connect.wiggling} for camera…`;
+  else if (phase === "blocked") text = "Needs one step before connecting";
+  else if (running && count > 0)
+    text = `${count} robot${count === 1 ? "" : "s"} connected` +
+      (connect && connect.auto_reconnect ? " (auto-reconnect on)" : "");
+  else if (running && bridge && bridge.state === "lost")
+    text = "Lost robots, reconnecting…";
+  else if (running) text = "Searching for robots…";
+  else if (failed)
+    text = `Stopped (exit ${bridge.exit})${bridge.error ? `: ${bridge.error}` : ""}`;
+
+  stateEl.textContent = text;
+  const dotClass =
+    (running && count > 0) ? " on" :
+    (phase === "blocked" || (bridge && bridge.state === "lost") || (!running && failed)) ? " bad" :
+    running ? " warn" : "";
+  dot.className = "dot" + dotClass;
+
+  connectBtn.disabled = phase === "checking" || phase === "syncing" || phase === "starting";
+  connectBtn.textContent =
+    phase === "checking" ? "Checking…" :
+    phase === "blocked" ? "Retry connect" :
+    running ? "Reconnect robots" : "Connect robots";
+  stopBtn.hidden = !running;
+  stopBtn.disabled = false;
+
+  const errMsg = (connect && connect.error) || (bridge && bridge.error) || "";
+  const showErr = Boolean(errMsg) && !(!running && failed && text.includes(errMsg));
+  errorEl.hidden = !showErr;
+  errorEl.textContent = showErr ? errMsg : "";
+
+  const nextStep = connect && connect.next_step;
+  if (nextStep) {
+    nextEl.hidden = false;
+    nextEl.replaceChildren(h("strong", {}, "One step left"), nextStep);
+  } else {
+    nextEl.hidden = true;
+    nextEl.replaceChildren();
+  }
+
+  const checks = (connect && connect.checks) || [];
+  const showChecks = checks.length > 0 && (
+    phase === "blocked" || phase === "checking" ||
+    checks.some(c => c.status === "error" || c.status === "fixed")
+  );
+  const sig = JSON.stringify(showChecks ? checks : []);
+  if (built.checks !== sig) {
+    built.checks = sig;
+    checksEl.hidden = !showChecks;
+    checksEl.replaceChildren(...(showChecks ? checks.map(c => {
+      const dc = c.status === "ok" || c.status === "fixed" ? " on" :
+                 c.status === "error" ? " bad" : " warn";
+      return h("li", { class: c.status === "error" ? "err" : "" },
+        h("span", { class: "dot" + dc }),
+        h("span", {}, `${c.label}: ${c.detail}`));
+    }) : []));
+  }
 }
 
 // -- the board ---------------------------------------------------------------
@@ -790,10 +866,16 @@ function select(id) {
   render();
 }
 
+function robotLabel(r) {
+  const name = r.name && r.name !== `Robot ${r.id}` ? `${r.name} (#${r.id})` : `Robot ${r.id}`;
+  return name;
+}
+
 function robotSummary(robot) {
+  if (robot.wiggle === "wiggling") return "wiggling for camera…";
   if (!robot.pose && robot.link) {
     return `${LINKS[robot.link] || robot.link}, no position` +
-      (robot.tag == null ? " (map its tag on Vision)" : "");
+      (robot.tag == null ? " (camera not linked yet)" : ` (tag ${robot.tag})`);
   }
   if (!robot.pose) return "no pose yet";
   if (!robot.fresh) return "pose lost";
@@ -808,13 +890,13 @@ function renderRobots() {
   const robots = state.robots;
   document.getElementById("add-robot").hidden = !state.manager || state.real;
   const signature = JSON.stringify([selected, robots.map(r => [
-    r.id, r.colour, r.fresh, r.autonomous, robotSummary(r), r.controller])]);
+    r.id, r.name, r.colour, r.fresh, r.autonomous, robotSummary(r), r.controller])]);
   if (built.robots === signature) return;
   built.robots = signature;
 
   if (!robots.length) {
     box.replaceChildren(h("p", { class: "empty" },
-      "No robots yet. Start the sim, or the arena camera, and they show " +
+      "No robots yet. Click Connect robots, or start the sim, and they show " +
       "up here."));
     return;
   }
@@ -824,7 +906,7 @@ function renderRobots() {
     onclick: () => select(r.id),
   },
     h("span", { class: "swatch", style: `background:${r.colour}` }),
-    h("span", { class: "name" }, `Robot ${r.id}`),
+    h("span", { class: "name" }, robotLabel(r)),
     h("span", { class: "tag" + (r.autonomous ? " auto" : "") },
       r.autonomous ? "autonomous" : "manual"),
     h("span", { class: "what" }, robotSummary(r)))));
@@ -930,7 +1012,8 @@ function renderDetail() {
 
   const pilot = robot.autopilot;
   const others = state.robots.filter(r => r.id !== robot.id).map(r => r.id);
-  const signature = JSON.stringify([robot.id, robot.autonomous,
+  const signature = JSON.stringify([robot.id, robot.name, robot.link,
+    robot.wiggle, robot.calibrated, robot.camera_link, robot.autonomous,
     pilot && pilot.mode, pilot && pilot.chase_target, others,
     robot.drivers, robot.controller, state.manager, state.real, !robot.pose]);
   if (built.detail !== signature) {
@@ -959,9 +1042,26 @@ function buildDetail(robot) {
   const parts = [
     h("div", { class: "title" },
       h("span", { class: "swatch", style: `background:${robot.colour}` }),
-      h("h3", {}, `Robot ${robot.id}`),
+      h("h3", {}, robotLabel(robot)),
+      state.connect ? h("button", {
+        style: "margin-left:auto",
+        title: "Rename this robot (saved across sessions)",
+        onclick: async () => {
+          const next = await askText(
+            `Name for robot #${robot.id}`,
+            robot.name || `Robot ${robot.id}`, "Save");
+          if (next && next.trim()) {
+            send("/api/connect/rename", { robot: robot.id, name: next.trim() });
+          }
+        },
+      }, "Rename") : null,
+      robot.link === "connected" && state.connect ? h("button", {
+        title: "Wiggle this robot so the overhead camera links it",
+        disabled: robot.wiggle === "wiggling",
+        onclick: () => send("/api/connect/wiggle", { robot: robot.id }),
+      }, robot.wiggle === "wiggling" ? "Wiggling…" : "Wiggle") : null,
       state.manager && !state.real ? h("button", {
-        class: "danger", style: "margin-left:auto",
+        class: "danger", style: state.connect ? "" : "margin-left:auto",
         title: "Take this robot out of the world",
         onclick: async () => {
           if (await askYes(`Remove robot ${robot.id} from the world?`,

@@ -1611,6 +1611,27 @@ Checked on 2026-11-28 with `pytest` and against host BlueZ from inside
 the `robogame` distrobox (adapters visible over host D-Bus), not yet
 with a real robot.
 
+Connect robots (`robot_connect.py`): the single **Connect robots** button
+at the top of the Robot console runs the full connection setup in one
+click. It checks ROS 2, `bleak`, system D-Bus (pointing at the host
+socket inside a distrobox automatically), BlueZ, the Bluetooth adapter
+(unblocking and powering it on if soft-blocked or off), and
+`arena_perception` (running `scripts/sync_arena_perception.sh` and
+rebuilding it with `colcon` when missing or stale). If something still
+needs manual action it stops and names the one step left. Once checks
+pass, it starts `BridgeRunner` with auto-reconnect enabled, saves each
+robot's number, editable name, MAC address, camera link, and calibration
+state in `~/.local/share/robogame_sim/robots.json` across drops and
+sessions, wiggles each newly connected robot in turn so the overhead
+camera links its Bluetooth number to the robot on screen (skipping
+re-wiggle on reconnect when the camera still places it), and calls the
+registered auto-calibration hook for robots not yet calibrated.
+`pairing.py` now also passes the distrobox D-Bus environment to
+`bluetoothctl`. Checked on 2026-12-06 with `pytest` (prerequisite
+failures, auto-fixes, auto-reconnect, wiggle camera linking, and
+auto-calibration hook) and a live Gamemaster HTTP run against a
+simulated BLE bridge.
+
 Pick a robot in the list, or with keys 1 to 9, and make it Autonomous.
 The console then drives it on `/robot_N/cmd_vel` with `Chaser`, the
 steering `chase_node` uses, so it plans round platforms, lines up for
