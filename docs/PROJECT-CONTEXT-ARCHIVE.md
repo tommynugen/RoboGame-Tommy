@@ -205,3 +205,42 @@ Other features: mockup arenas and Gazebo sim, chase scripts, CAD robot drop-in, 
 - Autonomous vs manual robots must be told apart (method being decided; proposed: starting base + wiggle check).
 - Proof of concept: the real robot drives to each arena corner on its own using camera position, started from a Robot console button or a ROS 2 command. No controller.
 - No deadline: build it properly, not rushed for Dec 7.
+
+## Archived 2026-12-06
+
+### Summary before this compaction
+
+### Goals
+- MVP: team sign-up by QR code; track each team's name, zone multiplier and token value assignments.
+- Score every team from camera vision: zones 1/2/3, bases, arena corners, and tokens tracked by colour over zones.
+- Manual override: enter token counts per colour per zone.
+- Track robots without AprilTags or colours, with a stable ID per robot.
+- Proof of concept: the real robot drives to each arena corner on its own, using camera position.
+- Phone view: live arena labels for team phones, plus a watch-only spectator view.
+- Later features: mockup arenas and Gazebo sim, chase scripts, CAD robot drop-in, 2D gamerule sims, YOLO detector.
+
+### Decisions
+- Vision/Scoring rework (PR #66): camera feed fills the view, with a slim side panel of sliders and no scrolling.
+- Corners: click 1–4 on the feed in order, then drag to fine-tune. Hand-placed corners win over AprilTags; "Reset to tags" restores them.
+- Draggable rotatable rectangles with corner handles for zones 1–3, bases, arena corners and other areas (2x, decoy, no-score).
+- Token colours: click a token to sample it, then tune hue and tolerance with sliders.
+- Live feedback: detected tokens outlined in their colour, with per-zone counts on the feed.
+- Values: sliders, with tap-to-type for exact numbers. Auto-save plus named presets. Undo/redo.
+- Manual override is a toggle on the same screen. Full-screen projector scoreboard toggle.
+- Same slider and drag control style app-wide.
+- Camera: 60 fps, MJPG, frames read on their own thread.
+- Arena and zones: set by hand on the feed and kept in place if the camera is nudged. Picture matching against a saved reference first; wall detection as backup. AprilTags are an optional fallback only.
+- Robots: tracked by difference from the empty arena, with an ID that follows each robot frame to frame. Heading from shape plus direction of travel.
+- CPU vs player robots: type and ID come from the starting base. A tiny wiggle by the CPU robot confirms identity when tracking is unsure.
+- Phone view: background is live video (cropped and straightened) or a drawn top-down map, chosen by the gamemaster.
+- Phone labels: Tokens, Own robot, Other robots, Scores. One global set with optional per-team override; changes apply immediately.
+- Drive-to-corners is started from a Robot console button or a ROS 2 command. No controller.
+- Build order: 60 fps camera → arena/zone lock → tagless robot tracking → CPU vs player → drive-to-corners → phone view → YOLO.
+
+### Constraints
+- No deadline. Build it properly, not rushed for Dec 7.
+- Vision/Scoring rework: build straight, no mockup.
+- Team phones join via the existing sign-up QR (teams.html / teams.py). Spectators use a separate QR.
+
+### People
+- Tommy: author of the requirements and decisions.
