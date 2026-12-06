@@ -112,3 +112,5 @@ _Summary of older entries, kept current. Their full text is in `docs/PROJECT-CON
 - Label switches in the gamemaster app: Tokens, Own robot, Other robots, Scores. One global set, with an optional override per team. Changes reach phones straight away.
 - Spectators: a separate spectator QR gives a watch-only view with no team highlight. Team phones join through the existing sign-up QR (teams.html / teams.py).
 - Full build order: 1) 60 fps camera, 2) arena/zone lock (picture matching, wall detection as backup, AprilTags as optional fallback), 3) robot tracking without tags (difference from the empty arena, heading from shape + direction of travel), 4) CPU vs player robots told apart (starting base + wiggle check), 5) drive-to-corners (Robot console button + ROS 2 command), 6) phone view. Later: YOLO detector.
+
+**Dec 6 — Arena autonomy build:** Tommy waived the mockup; build all six phases (60 fps camera, locked arena/zones, tagless robot tracking, CPU vs manual robots, drive-to-corners, phone view) directly. Run them on Antigravity (Gemini pool) after its 5-hour reset instead of Claude.
