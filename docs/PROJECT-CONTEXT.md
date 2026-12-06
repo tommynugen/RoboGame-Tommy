@@ -6,24 +6,34 @@ What Tommy has said about this project, newest last. If two entries disagree, th
 
 _Summary of older entries, kept current. Their full text is in `docs/PROJECT-CONTEXT-ARCHIVE.md`._
 
-- Zones 1–3, bases, arena corners and other areas (2x, decoy, no-score) are draggable, rotatable rectangles with corner handles.
-- Token colours: click a token to sample it, then tune hue and tolerance with sliders.
-- Live feedback: detected tokens outlined in their colour, with per-zone counts on the feed.
-- Values: sliders, with tap-to-type for exact numbers. Auto-save plus named presets. Undo/redo.
-- Manual override and full-screen projector scoreboard are toggles on the same screen.
-- Same slider and drag control style app-wide.
+### Goals
+- Build RoboGame's arena autonomy in this order: 60 fps camera, arena/zone lock, tagless robot tracking, CPU vs player robots, drive-to-corners, phone view. Add YOLO later.
+- Demo: drive the robot around the floor edge with a safety margin.
+- No hard deadline for Dec 7. Build it properly.
+
+### Decisions
+- Build all phases directly, with no mockup.
+- Run arena autonomy phases on Antigravity (Gemini pool), not Claude.
 - Camera: 60 fps, MJPG, frames read on their own thread.
-- Arena and zones: set by hand on the feed and kept in place if the camera is nudged. Picture matching against a saved reference first; wall detection as backup. AprilTags are an optional fallback only.
-- Robots: tracked by difference from the empty arena, with an ID that follows each robot frame to frame. Heading from shape plus direction of travel.
-- CPU vs player robots: type and ID come from the starting base. When tracking is unsure, the CPU robot does a tiny wiggle so the camera can confirm its identity.
-- Phone view: background is live video (cropped and straightened) or a drawn top-down map, chosen by the gamemaster.
-- Phone labels: Tokens, Own robot, Other robots, Scores. One global set with optional per-team override; changes apply immediately.
+- Arena and zones: set by hand on the feed and kept in place if the camera is nudged. Match against a saved reference picture first, use wall detection as backup. AprilTags are an optional fallback only.
+- Robots: tracked by difference from the empty arena, with an ID that follows each robot frame to frame. Heading comes from shape plus direction of travel.
+- Robot type and ID come from the starting base. When tracking is unsure, the CPU robot does a tiny wiggle so the camera can confirm its identity. Clicking a robot also registers it and sets CPU/team, with base plus wiggle as backup.
 - Drive-to-corners is started from a Robot console button or a ROS 2 command. No controller.
-- Build order: 60 fps camera → arena/zone lock → tagless robot tracking → CPU vs player → drive-to-corners → phone view → YOLO.
-- Arena autonomy phases are built directly, with no mockup, on Antigravity (Gemini pool) instead of Claude.
-- No hard deadline. Build it properly and don't rush for Dec 7.
-- Vision/Scoring rework: build straight, no mockup.
-- Team phones join via the existing sign-up QR (teams.html / teams.py). Spectators use a separate QR.
+- Edge drive reuses autopilot.py (Autopilot/Chaser) for the sim, Gazebo and the real robot, using camera pose instead of sim pose. Test in sim first, then tune on the real robot.
+- Robot console sliders: corner style (smooth to snappy), speed, safety margin. One path-following algorithm for all shapes: inset outline, turn in place at sharp corners.
+- Vision tab: zones 1–3, bases, arena corners and other areas (2x, decoy, no-score) are draggable, rotatable rectangles with corner handles.
+- Vision tab: one hover-and-click outline tool for any floor shape. Hover shows a fast colour/edge outline. Click runs a small pre-trained cut-out model (MobileSAM-class, CPU), with the fast outline as fallback. Points can be dragged and snap to oval or rectangle.
+- Tokens: click to sample, then tune hue and tolerance with sliders. Detected tokens are outlined in their colour, with per-zone counts on the feed.
+- Values: sliders with tap-to-type for exact numbers. Auto-save plus named presets. Undo/redo. Manual override and full-screen projector scoreboard are toggles on the same screen. Same slider and drag style app-wide.
+- Phone view background: live video (cropped and straightened) or a drawn top-down map, chosen by the gamemaster.
+- Phone labels: Tokens, Own robot, Other robots, Scores. One global set with optional per-team override. Changes apply immediately.
+- Team phones join through the existing sign-up QR (teams.html / teams.py). Spectators use a separate QR for a watch-only view with no team highlight.
+
+### Constraints
+- Host PC is low-powered: no heavy work per frame.
+- No ML training is needed, except for the later AI robot detector.
+
+### People
 - Tommy: author of the requirements and decisions.
 
 ## Capstone: RoboGame Arena (ME capstone 2026-27)
@@ -87,10 +97,6 @@ _Summary of older entries, kept current. Their full text is in `docs/PROJECT-CON
 - After the merge, start the match timer + how-to-play agent (Dec 2 student playtest target).
 
 ## 2026-12-06
-
-**Decided (Tommy, Dec 6):**
-- Autonomous vs manual robots: each robot gets its ID and type (CPU or player) from the base it starts on. When tracking is unsure (after a collision or a lost track), the CPU robot does a tiny wiggle so the camera can confirm which robot it is.
-- New phase, phone view: phones that joined through the team sign-up QR (teams.html / teams.py) get a live arena view with labels on top (tokens, their own robot, other robots, zones, live score). The gamemaster app has switches to turn each label on or off, and changes reach phones straight away.
 
 **Phone view decisions (Tommy, Dec 6):**
 - Background: both live camera video (cropped and straightened to the arena) and a drawn top-down map. The gamemaster picks which one.

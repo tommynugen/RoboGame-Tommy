@@ -284,3 +284,33 @@ Other features: mockup arenas and Gazebo sim, chase scripts, CAD robot drop-in, 
 
 ### People
 - Tommy: author of the requirements and decisions.
+
+## Archived 2026-12-06 (entries 2026-12-06)
+
+### Summary before this compaction
+
+- Zones 1–3, bases, arena corners and other areas (2x, decoy, no-score) are draggable, rotatable rectangles with corner handles.
+- Token colours: click a token to sample it, then tune hue and tolerance with sliders.
+- Live feedback: detected tokens outlined in their colour, with per-zone counts on the feed.
+- Values: sliders, with tap-to-type for exact numbers. Auto-save plus named presets. Undo/redo.
+- Manual override and full-screen projector scoreboard are toggles on the same screen.
+- Same slider and drag control style app-wide.
+- Camera: 60 fps, MJPG, frames read on their own thread.
+- Arena and zones: set by hand on the feed and kept in place if the camera is nudged. Picture matching against a saved reference first; wall detection as backup. AprilTags are an optional fallback only.
+- Robots: tracked by difference from the empty arena, with an ID that follows each robot frame to frame. Heading from shape plus direction of travel.
+- CPU vs player robots: type and ID come from the starting base. When tracking is unsure, the CPU robot does a tiny wiggle so the camera can confirm its identity.
+- Phone view: background is live video (cropped and straightened) or a drawn top-down map, chosen by the gamemaster.
+- Phone labels: Tokens, Own robot, Other robots, Scores. One global set with optional per-team override; changes apply immediately.
+- Drive-to-corners is started from a Robot console button or a ROS 2 command. No controller.
+- Build order: 60 fps camera → arena/zone lock → tagless robot tracking → CPU vs player → drive-to-corners → phone view → YOLO.
+- Arena autonomy phases are built directly, with no mockup, on Antigravity (Gemini pool) instead of Claude.
+- No hard deadline. Build it properly and don't rush for Dec 7.
+- Vision/Scoring rework: build straight, no mockup.
+- Team phones join via the existing sign-up QR (teams.html / teams.py). Spectators use a separate QR.
+- Tommy: author of the requirements and decisions.
+
+### 2026-12-06
+
+**Decided (Tommy, Dec 6):**
+- Autonomous vs manual robots: each robot gets its ID and type (CPU or player) from the base it starts on. When tracking is unsure (after a collision or a lost track), the CPU robot does a tiny wiggle so the camera can confirm which robot it is.
+- New phase, phone view: phones that joined through the team sign-up QR (teams.html / teams.py) get a live arena view with labels on top (tokens, their own robot, other robots, zones, live score). The gamemaster app has switches to turn each label on or off, and changes reach phones straight away.
