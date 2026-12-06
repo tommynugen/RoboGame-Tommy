@@ -59,3 +59,59 @@ Decision (Nov 27): the first feature agent builds the **match timer** (start, pa
 ### 2026-12-02
 
 Game-day decisions (Tommy, Dec 2): playtest Dec 3 afternoon. Kentaro (TA/lab staff) runs it on his machine; Tommy's laptop is backup. Kentaro installs alone with one copy-paste command plus a one-page guide; full install with ROS 2 + Gazebo. Adjustable in app: match length/start/pause/reset, token values, zone multipliers, colour calibration from the live camera, draw/move zones. Automatic live score with manual +/- override; score freezes at 0:00 with results. Zones from AprilTags (already on the arena), click-to-draw fallback, plus a printable tag sheet. USB webcam on the machine running the app. No robot tracking without tags tomorrow. CSV of scores and tokens per zone per match. Phone sign-up on; the room has internet but everything must also work offline.
+
+## Archived 2026-12-06 (entries 2026-12-02)
+
+### Summary before this compaction
+
+### Goals
+- Make RoboGame work for the student playtest on Dec 3 (afternoon), with automated scoring and a Gamemaster view.
+- Automate the game and simulate different gamerules.
+- MVP: QR team signup, team/zone/token assignments, vision scoring, manual override.
+- Build a match timer (start, pause, reset, countdown) and a how-to-play screen.
+
+### Decisions
+- Install through the existing distrobox + Podman path in `install.sh` (Ubuntu 26.04 box `robogame`). No Docker unless later needed for headless or remote hosting.
+- Adjustable in app: match length, start/pause/reset, token values, zone multipliers, colour calibration, zones and corners.
+- Corners: click 1–4 in order on the feed, then drag to fine-tune. Use AprilTags when seen; hand-placed corners win; "Reset to tags" restores them.
+- Zones come from AprilTags on the arena, with click-to-draw fallback and a printable tag sheet.
+- Zones 1–3, bases, arena corners and other areas (2x, decoy, no-score) are rotatable rectangles with corner handles, dragged on the feed.
+- Tokens: click one to sample its colour, then tune hue and tolerance with sliders. Detected tokens are outlined in their colour, with per-zone counts on the feed.
+- Layout: camera feed fills the view, with a slim side panel of sliders. Tap a number to type it exactly.
+- Score updates from live vision, with manual +/- override. Score freezes at 0:00 and shows results.
+- Export a CSV of scores and tokens per zone per match. Phone sign-up is on.
+- Use a USB webcam on the app machine. No robot tracking without tags for Dec 3.
+- Match timer and how-to-play screen need no ROS.
+- Kentaro installs with one copy-paste command and a one-page guide. Tommy's laptop is the backup host.
+- Start new work only when Tommy gives the go.
+- Daily AIO Slack sync of #robogame-arena into `docs/reference/slack/robogame-arena/`, including Dropbox/Google Drive links, with a summary added here.
+
+### Constraints
+- Everything must work offline, even though the room has internet.
+- Must be working and automated by Dec 3.
+- Full install needs ROS 2 and Gazebo.
+- Current build is hardcoded to require corner AprilTags.
+- Tommy's laptop must be updated to the newest main.
+- Tommy's Arch PC does not yet have RoboGame installed or working.
+
+### People
+- Tommy: project owner. Provides the updated gamerule and approves starting work.
+- Kentaro: TA/lab staff. Runs the playtest on his machine.
+
+### Open questions
+- Tommy's updated gamerule is still pending and will supersede older rule notes.
+- Kentaro's OS is unconfirmed (Ubuntu 24.04 or 26.04).
+- Zone assignment does not work yet.
+- Team and previous-team docs are still to be gathered from the Slack sync.
+
+### 2026-12-02
+
+**Slack source (Dec 2, 2026):** The #robogame-arena Slack channel holds many team and previous-team files and docs. Plan: AIO's generic Slack connector (official API) will sync it daily into docs/reference/slack/robogame-arena/, follow and download any Dropbox/Google Drive links posted there, and add a summary here. This is the source for the open TODO "Gather team + previous-team docs".
+
+**App purpose (Tommy, Dec 2):** automate the game and simulate different gamerules. For the MVP it matters most for:
+- team signup by QR code;
+- tracking each team's name, zone multiplier and token value assignments;
+- scoring every team from camera vision, where the Vision tab defines zones 1/2/3, bases and corners, and tracks tokens by colour over zones;
+- a manual override, where you enter token counts per colour per zone.
+
+Other features: mockup arenas and Gazebo sim, chase scripts, CAD robot drop-in, 2D gamerule sims.
