@@ -122,3 +122,7 @@ _Summary of older entries, kept current. Their full text is in `docs/PROJECT-CON
 - Autonomous vs manual robots must be told apart (method being decided; proposed: starting base + wiggle check).
 - Proof of concept: the real robot drives to each arena corner on its own using camera position, started from a Robot console button or a ROS 2 command. No controller.
 - No deadline: build it properly, not rushed for Dec 7.
+
+**Decided (Tommy, Dec 6):**
+- Autonomous vs manual robots: each robot gets its ID and type (CPU or player) from the base it starts on. When tracking is unsure (after a collision or a lost track), the CPU robot does a tiny wiggle so the camera can confirm which robot it is.
+- New phase, phone view: phones that joined through the team sign-up QR (teams.html / teams.py) get a live arena view with labels on top (tokens, their own robot, other robots, zones, live score). The gamemaster app has switches to turn each label on or off, and changes reach phones straight away.
