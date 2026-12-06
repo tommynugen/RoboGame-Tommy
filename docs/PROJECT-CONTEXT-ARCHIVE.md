@@ -115,3 +115,54 @@ Game-day decisions (Tommy, Dec 2): playtest Dec 3 afternoon. Kentaro (TA/lab sta
 - a manual override, where you enter token counts per colour per zone.
 
 Other features: mockup arenas and Gazebo sim, chase scripts, CAD robot drop-in, 2D gamerule sims.
+
+## Archived 2026-12-06 (entries 2026-12-02)
+
+### Summary before this compaction
+
+- Match timer and how-to-play screen need no ROS.
+- Kentaro installs with one copy-paste command and a one-page guide. Tommy's laptop is the backup host.
+- Start new work only when Tommy gives the go.
+- Daily AIO Slack sync of #robogame-arena into `docs/reference/slack/robogame-arena/`, including Dropbox/Google Drive links, with a summary added here.
+- Everything must work offline, even though the room has internet.
+- Must be working and automated by Dec 3.
+- Full install needs ROS 2 and Gazebo.
+- Current build is hardcoded to require corner AprilTags.
+- Tommy's laptop must be updated to the newest main.
+- Tommy's Arch PC does not yet have RoboGame installed or working.
+- Tommy: project owner. Provides the updated gamerule and approves starting work.
+- Kentaro: TA/lab staff. Runs the playtest on his machine.
+- Tommy's updated gamerule is still pending and will supersede older rule notes.
+- Kentaro's OS is unconfirmed (Ubuntu 24.04 or 26.04).
+- Zone assignment does not work yet.
+- Team and previous-team docs are still to be gathered from the Slack sync.
+- **Slack source (Dec 2, 2026):** The #robogame-arena Slack channel holds many team and previous-team files and docs. Plan: AIO's generic Slack connector (official API) will sync it daily into docs/reference/slack/robogame-arena/, follow and download any Dropbox/Google Drive links posted there, and add a summary here. This is the source for the open TODO "Gather team + previous-team docs".
+- **App purpose (Tommy, Dec 2):** automate the game and simulate different gamerules. For the MVP it matters most for:
+- team signup by QR code;
+- tracking each team's name, zone multiplier and token value assignments;
+- scoring every team from camera vision, where the Vision tab defines zones 1/2/3, bases and corners, and tracks tokens by colour over zones;
+- a manual override, where you enter token counts per colour per zone.
+- Other features: mockup arenas and Gazebo sim, chase scripts, CAD robot drop-in, 2D gamerule sims.
+
+### 2026-12-02
+
+**Known gaps:** zone assignment doesn't work yet, and the current build is hardcoded to need the corner AprilTags.
+
+**Desired UX:**
+- click on the camera feed to mark corners 1–4 and zones;
+- drag zone hitboxes, corners and token settings directly on the feed;
+- everything adjustable and intuitive, with sliders and draggable bounding boxes instead of typed numbers and +/- buttons;
+- no scrolling away from the feed to change values: edit everything while still seeing the camera.
+
+**Vision/Scoring rework decisions (Dec 2, no mockup, build straight):**
+- Layout: the camera feed fills the view, with a slim side panel of sliders and no scrolling.
+- Corners: click 1–4 on the feed in order, then drag to fine-tune. Use AprilTags when seen; hand-placed items win; Reset to tags restores them.
+- Draggable on the feed: rotatable rectangles with corner handles for zones 1–3, bases, arena corners and other areas (2x, decoy, no-score).
+- Token colours: click a token to sample it, then tune hue and tolerance with sliders.
+- Live feedback: detected tokens outlined in their colour, with per-zone counts on the feed.
+- Values: sliders, plus tap the number to type it exactly.
+- Saving: auto-save, plus named presets you can reload.
+- Manual override: a toggle on the same screen to tap counts per zone on the feed.
+- Undo/redo.
+- Full-screen projector scoreboard toggle.
+- The same slider and drag control style app-wide, starting with Vision/Scoring.
