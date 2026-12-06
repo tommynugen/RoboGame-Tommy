@@ -247,7 +247,7 @@ const CORNERS = [1, 2, 3, 4];
 const OTHER = "other:";  // the Other choice, not a camera
 const DEFAULTS = {
   arena_cm: 112, corner_push: 40, thresh_min: 3, thresh_max: 53,
-  thresh_step: 4, min_perimeter: 0.02, width: 1280, height: 720, fps: 30,
+  thresh_step: 4, min_perimeter: 0.02, width: 1280, height: 720, fps: 60,
   jpeg_quality: 75, draw_tags: true, draw_arena: true, draw_grid: false,
 };
 let state = null;
@@ -305,8 +305,10 @@ function showFeed() {
 
 function chips() {
   const list = [];
-  if (state.running) list.push(["good", `camera ${state.source}, `
-    + `${state.fps} fps`]);
+  if (state.running) {
+    list.push(["good", `camera ${state.source}, ${state.fps} fps`]);
+    if (state.vision_fps) list.push(["good", `vision ${state.vision_fps} fps`]);
+  }
   else list.push(["", "camera off"]);
   if (state.tags_from === "topic") list.push(["good", "apriltag_node"]);
   list.push(state.arena_found ? ["good", "corners 1–4 found"]
@@ -522,7 +524,7 @@ async function poll() {
     if (!formFilled) fillForm(state.settings);
     showFeed(); paintTokens(); chips(); table(); maps(); plan();
     if (state.error) say(`Camera stopped: ${state.error}`, true);
-    else if (state.running) say(`${state.tags.length} tags`);
+    else if (state.running) say(`${state.fps} fps · ${state.tags.length} tags`);
     else if (state.tags_from === "topic") say("From apriltag_node");
     else say("Camera off");
   } catch (error) {
