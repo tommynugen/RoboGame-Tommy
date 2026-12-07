@@ -1278,6 +1278,29 @@ Not yet run on the real arena camera or with ROS.
 The camera list checked the same day: tests on a made-up `/sys` folder,
 and in Chromium, picking Test camera and Other.
 
+### Robots without tags
+
+The Vision tab can follow robots with no tags or colours on them (`robot_track.py`,
+no training). Clear the arena and press **Learn empty floor** (12 frames
+are averaged into a background picture). Then every **Robot** outline the
+gamemaster clicked with the outline tool starts a track with that
+outline's name. Each frame, robot-sized blobs (6 to 40 cm long) inside the
+floor outline that differ from the empty floor are found on a shrunken
+picture, 10 times a second at most (`track_fps`), and each track takes the
+blob nearest to where its speed says it should be, so two robots crossing
+keep their names. A robot hidden for half a second or so carries on at its
+speed and is found again. Heading is the blob's long axis, pointed the way
+the robot travels; standing still it keeps the last heading, and a round
+blob gives it from travel alone. Driving backwards reads as turned round.
+The plan draws each robot with a heading arrow, and the match CSV
+(`scoring.Scoring.sample`) gets `robot NAME x_cm / y_cm / heading_deg /
+speed_cm_s` columns. Learn again if the camera is moved or the light
+changes a lot (the floor lock moves the outlines, not the learned floor).
+
+Checked 2026-12-06: pytest (a crossing pair keeps names, heading from motion,
+blobs found on made-up pictures, the CSV columns). Not yet tried on the real
+camera or a driving robot.
+
 ## Real robots placed by the camera
 
 To make a real robot autonomous, the console needs its place. Each real
