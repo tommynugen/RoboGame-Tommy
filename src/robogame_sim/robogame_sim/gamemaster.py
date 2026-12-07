@@ -118,8 +118,8 @@ HOWTO_PAGE = os.path.join(HERE, "howto.html")
 ROBOTS_PAGE = os.path.join(HERE, "robot_lab.html")
 TABS = ("setup", "scoring", "editor", "console", "vision", "chase", "logs",
         "upkeep", "teams", "gazebo", "howto", "lab", "match")
-# Changes the editor makes as it is used, not worth a log line each.
-QUIET = ("/api/check",)
+# Changes the editor or Vision hover makes as it is used, not worth a log line each.
+QUIET = ("/api/check", "/api/vision/outline/preview")
 PORT = 8766
 # When this app started: the page reloads when it changes, after an update.
 BOOT = time.time()

@@ -26,6 +26,7 @@ the tab says so, and still shows /arena/tags.
 """
 
 import copy
+import io
 import json
 import math
 import os
@@ -34,12 +35,21 @@ import threading
 import time
 
 try:
-    import cv2
     import numpy as np
-except ImportError:  # the tab says so
-    cv2 = np = None
+except ImportError:
+    np = None
 
-from robogame_sim import token_count
+try:
+    import cv2
+except ImportError:  # the tab says so
+    cv2 = None
+
+try:
+    from PIL import Image, ImageDraw
+except ImportError:
+    Image = ImageDraw = None
+
+from robogame_sim import token_count, vision_outline
 
 PAGE_NAME = "vision.html"
 TOPIC = "/arena/tags"
@@ -245,13 +255,16 @@ class TestCamera:
         self.with_tags = tags
         self.fps = max(1, int(fps))
         self.start = time.monotonic()
-        dictionary = cv2.aruco.getPredefinedDictionary(
-            cv2.aruco.DICT_APRILTAG_25h9)
-        make = getattr(cv2.aruco, "generateImageMarker", None) or \
-            cv2.aruco.drawMarker
         self.size = max(40, min(width, height) // 10)
-        self.tags = {tag: make(dictionary, tag, self.size)
-                     for tag in (1, 2, 3, 4, 5)}
+        if tags:
+            dictionary = cv2.aruco.getPredefinedDictionary(
+                cv2.aruco.DICT_APRILTAG_25h9)
+            make = getattr(cv2.aruco, "generateImageMarker", None) or \
+                cv2.aruco.drawMarker
+            self.tags = {tag: make(dictionary, tag, self.size)
+                         for tag in (1, 2, 3, 4, 5)}
+        else:
+            self.tags = {}
 
     def isOpened(self):
         return True
@@ -297,20 +310,42 @@ class TestCamera:
                 (0.22 * w, 0.08 * h), (0.12 * w, 0.9 * h)]
 
     def read_plain(self):
-        frame = np.full((self.height, self.width, 3), 200, np.uint8)
         corners = self.plain_corners()
-        cv2.fillPoly(frame, [np.array(corners, np.int32)], (70, 70, 70))
-        side = 112.0
-        back = cv2.getPerspectiveTransform(
-            np.float32([[side, side], [side, 0], [0, 0], [0, side]]),
-            np.float32(corners))
-        for (u, v), colour in TEST_TOKENS:
-            centre = cv2.perspectiveTransform(
-                np.float32([[[u * side, v * side]]]), back)[0][0]
-            # About 2.5 cm across, as a puck.
-            cv2.circle(frame, (int(centre[0]), int(centre[1])),
-                       max(4, int(min(self.width, self.height) * 0.0095)),
-                       colour, -1)
+        if cv2 is not None:
+            frame = np.full((self.height, self.width, 3), 200, np.uint8)
+            cv2.fillPoly(frame, [np.array(corners, np.int32)], (70, 70, 70))
+            side = 112.0
+            back = cv2.getPerspectiveTransform(
+                np.float32([[side, side], [side, 0], [0, 0], [0, side]]),
+                np.float32(corners))
+            for (u, v), colour in TEST_TOKENS:
+                centre = cv2.perspectiveTransform(
+                    np.float32([[[u * side, v * side]]]), back)[0][0]
+                # About 2.5 cm across, as a puck.
+                cv2.circle(frame, (int(centre[0]), int(centre[1])),
+                           max(4, int(min(self.width, self.height) * 0.0095)),
+                           colour, -1)
+        else:
+            # PIL fallback when OpenCV is not installed: draws the same
+            # skewed dark board and coloured pucks so outline setup works.
+            img = Image.new("RGB", (self.width, self.height), (200, 200, 200))
+            painter = ImageDraw.Draw(img)
+            painter.polygon([(int(x), int(y)) for x, y in corners],
+                            fill=(70, 70, 70))
+            br, tr, tl, bl = corners
+            radius = max(4, int(min(self.width, self.height) * 0.0095))
+            for (u, v), bgr in TEST_TOKENS:
+                # Bilinear interpolation inside the skewed board.
+                top_x = tl[0] + u * (tr[0] - tl[0])
+                top_y = tl[1] + u * (tr[1] - tl[1])
+                bot_x = bl[0] + u * (br[0] - bl[0])
+                bot_y = bl[1] + u * (br[1] - bl[1])
+                cx = top_x + v * (bot_x - top_x)
+                cy = top_y + v * (bot_y - top_y)
+                rgb = (bgr[2], bgr[1], bgr[0])
+                painter.ellipse([cx - radius, cy - radius,
+                                 cx + radius, cy + radius], fill=rgb)
+            frame = np.array(img, dtype=np.uint8)[:, :, ::-1].copy()
         time.sleep(1 / self.fps)
         return True, frame
 
@@ -438,6 +473,11 @@ class Vision:
         self.clean_viewers = 0
         # Told the token settings when they change here (for saving).
         self.on_tokens = None
+        # Hover-and-click outlines (floor, zones, bases, tokens, robots),
+        # saved in match.json through on_outlines when Scoring is wired.
+        self.outlines = []
+        self.on_outlines = None
+        self.refiner = vision_outline.SamRefiner()
 
     def say(self, text, level="info"):
         if self.book is not None:
@@ -475,7 +515,9 @@ class Vision:
     # Camera side
 
     def start(self):
-        if cv2 is None:
+        can_plain = (self.settings["source"] == "test-notags"
+                     and Image is not None and np is not None)
+        if cv2 is None and not can_plain:
             raise RuntimeError("OpenCV is not installed: sudo apt install "
                                "python3-opencv")
         if self.running.is_set():
@@ -559,7 +601,9 @@ class Vision:
                     current = self.settings
                 if settings is not current:
                     settings = current
-                    detector = Detector(settings)
+                    detector = Detector(settings) if cv2 is not None else None
+                if detector is None:
+                    continue
                 self.process(frame, detector, settings, encode=False)
                 frames += 1
                 now = time.monotonic()
@@ -674,6 +718,13 @@ class Vision:
 
     def _encode(self, frame, settings, clean, overlay):
         """Encodes frame to JPEG, drawing the latest overlay when not clean."""
+        if cv2 is None:
+            if Image is None:
+                return None
+            buf = io.BytesIO()
+            Image.fromarray(frame[:, :, ::-1]).save(
+                buf, format="JPEG", quality=int(settings["jpeg_quality"]))
+            return buf.getvalue()
         if clean:
             out = frame
         else:
@@ -775,7 +826,69 @@ class Vision:
                 "matrix": None if self.view_matrix is None
                 else [[float(v) for v in row] for row in self.view_matrix],
                 "tag_cm": {str(k): v for k, v in self.tag_cm.items()},
+                "outlines": copy.deepcopy(self.outlines),
+                "hand_corners": copy.deepcopy(self.hand_corners),
+                "sam": self.refiner.status(),
+                "can_test_plain": bool(Image is not None and np is not None),
             }
+
+    def _latest_frame(self):
+        with self.lock:
+            frame = self.raw
+        if frame is None:
+            raise ValueError("turn the camera on first")
+        return frame
+
+    def preview_outline(self, body):
+        """Fast colour/edge outline under the cursor (u, v) for hover."""
+        if not isinstance(body, dict):
+            raise ValueError("send a JSON object")
+        frame = self._latest_frame()
+        tol = body.get("tolerance", vision_outline.DEFAULT_TOLERANCE)
+        return vision_outline.fast_outline(
+            frame, body.get("u"), body.get("v"), tolerance=tol)
+
+    def click_outline(self, body):
+        """Refines the clicked surface at (u, v) with the CPU cut-out model,
+        falling back to the fast outline if missing or slow."""
+        if not isinstance(body, dict):
+            raise ValueError("send a JSON object")
+        frame = self._latest_frame()
+        tol = body.get("tolerance", vision_outline.DEFAULT_TOLERANCE)
+        timeout = float(body.get("timeout", vision_outline.DEFAULT_TIMEOUT_S))
+        return vision_outline.refine_outline(
+            frame, body.get("u"), body.get("v"),
+            refiner=self.refiner, timeout_s=timeout, tolerance=tol)
+
+    def snap_outline(self, body):
+        """Snaps an outline's points to an oval or a rectangle."""
+        if not isinstance(body, dict):
+            raise ValueError("send a JSON object")
+        shape = str(body.get("shape", "")).strip().lower()
+        points = body.get("points")
+        if not isinstance(points, list):
+            raise ValueError("give a list of points")
+        count = body.get("count", 16)
+        snapped = vision_outline.snap_outline(points, shape, count=count)
+        return {"points": snapped, "shape": shape}
+
+    def set_outlines(self, body):
+        """Saves the Vision tab's outlines (floor, zones, bases, tokens,
+        robots). A floor outline also updates hand_corners for #66
+        compatibility and persists to match.json via on_outlines."""
+        if not isinstance(body, dict):
+            raise ValueError("send a JSON object")
+        cleaned = vision_outline.clean_outlines(body.get("outlines", []))
+        floor = next((o for o in cleaned if o["kind"] == "floor"), None)
+        floor_corners = (vision_outline.floor_to_corners(floor["points"])
+                         if floor is not None else None)
+        with self.lock:
+            self.outlines = cleaned
+            self.hand_corners = floor_corners
+            self._jpeg_cache = None
+        if self.on_outlines is not None:
+            self.on_outlines(copy.deepcopy(cleaned), floor_corners)
+        self.say(f"outlines saved ({len(cleaned)})")
 
     def change(self, asked):
         """Changes the settings asked. A new source restarts the camera."""
@@ -851,7 +964,7 @@ class Vision:
         return None
 
     def post(self, path, read_body):
-        """POST routes: start, stop and the settings."""
+        """POST routes: start, stop, outlines and the settings."""
         try:
             if path == "/api/vision/start":
                 self.start()
@@ -861,6 +974,14 @@ class Vision:
                 self.change(read_body())
             elif path == "/api/vision/tokens":
                 self.change_tokens(read_body())
+            elif path == "/api/vision/outline/preview":
+                return 200, self.preview_outline(read_body())
+            elif path == "/api/vision/outline/click":
+                return 200, self.click_outline(read_body())
+            elif path == "/api/vision/outline/snap":
+                return 200, self.snap_outline(read_body())
+            elif path == "/api/vision/outlines":
+                self.set_outlines(read_body())
             else:
                 return None
         except (RuntimeError, ValueError) as error:

@@ -99,7 +99,7 @@
   #picture { display: block; width: 100%; height: 100%; user-select: none; -webkit-user-drag: none; }
   #overlay, #labels { position: absolute; inset: 0; width: 100%; height: 100%; }
   #overlay { touch-action: none; }
-  #overlay.place, #overlay.corners, #overlay.calibrate { cursor: crosshair; }
+  #overlay.place, #overlay.calibrate { cursor: crosshair; }
   #overlay .zone { stroke-width: 2.5; vector-effect: non-scaling-stroke; cursor: move; }
   #overlay .zone.tag { stroke-dasharray: 8 5; }
   #overlay .zone.chosen { stroke: var(--chosen) !important; stroke-width: 3.5; }
@@ -116,7 +116,6 @@
   #overlay .token-back { fill: none; stroke: #000; stroke-width: 5.5; vector-effect: non-scaling-stroke; pointer-events: none; opacity: .7; }
   #overlay .token.out { stroke-dasharray: 4 3; }
   #overlay .preview { fill: rgba(54, 197, 240, .15); stroke: var(--chosen); stroke-width: 2; vector-effect: non-scaling-stroke; }
-  #overlay .clicked { fill: #ff8a00; stroke: #fff; stroke-width: 2; vector-effect: non-scaling-stroke; }
   #labels { pointer-events: none; }
   .label {
     position: absolute; transform: translate(-50%, -100%); white-space: nowrap;
@@ -258,7 +257,7 @@
 <main>
   <div id="stage">
     <div id="tools" class="bar" role="toolbar" aria-label="Place on the picture">
-      <button id="tool-corners" title="Click the arena's corners 1 to 4 on the picture, in order">Corners</button>
+      <button id="tool-corners" title="Outline the arena floor (any shape) by hovering and clicking on the Vision tab">Floor outline</button>
       <span class="sep"></span>
       <button data-add="zone" title="Then drag it out on the picture, or click to drop one">+ Zone</button>
       <button data-add="base">+ Base</button>
@@ -553,7 +552,7 @@ function showFeed() {
   const arena = { "by hand": "corners placed by hand",
                   tags: "corners from the tags",
                   "last seen": "a corner tag is hidden; arena kept",
-                  "whole picture": "no corners yet: press Corners" };
+                  "whole picture": "no floor yet: press Floor outline" };
   note("cam-note", on ? `${state.camera.fps || 0} fps · ${arena[state.arena_from] || ""}`
     : "", state.arena_from === "whole picture" ? "warn" : "muted");
   if (ready) { fitFrame(); if (!drag) paintOverlay(); }
@@ -634,27 +633,16 @@ function paintOverlay() {
     const pts = drag && drag.kind === "corner" ? drag.points : state.corner_px;
     shapes.push(svgEl("polygon", { points: pts.map((p) => p.join(",")).join(" ") },
                       "arena" + (from === "tags" || from === "last seen" ? " tags" : from === "whole picture" ? " whole" : "")));
-    if (mode.kind !== "corners") {
-      pts.forEach((p, i) => {
-        const dot = svgEl("circle", { cx: p[0], cy: p[1], r: 11 * k }, "corner" + (from === "by hand" ? " hand" : ""));
-        dot.dataset.corner = i;
-        const t = svgEl("title");
-        t.textContent = `Arena corner ${i + 1}: drag to place it by hand`;
-        dot.append(t);
-        const n = svgEl("text", { x: p[0], y: p[1] }, "corner-n");
-        n.style.fontSize = `${14 * k}px`;
-        n.textContent = i + 1;
-        shapes.push(dot, n);
-      });
-    }
-  }
-  if (mode.kind === "corners") {
-    mode.points.forEach((p, i) => {
-      shapes.push(svgEl("circle", { cx: p[0], cy: p[1], r: 10 * k }, "clicked"));
+    pts.forEach((p, i) => {
+      const dot = svgEl("circle", { cx: p[0], cy: p[1], r: 11 * k }, "corner" + (from === "by hand" ? " hand" : ""));
+      dot.dataset.corner = i;
+      const t = svgEl("title");
+      t.textContent = `Arena corner ${i + 1}: drag to place it by hand`;
+      dot.append(t);
       const n = svgEl("text", { x: p[0], y: p[1] }, "corner-n");
       n.style.fontSize = `${14 * k}px`;
       n.textContent = i + 1;
-      shapes.push(n);
+      shapes.push(dot, n);
     });
   }
   svg.replaceChildren(...shapes);
@@ -714,15 +702,12 @@ function setMode(next) {
   const kindName = next.kind === "place" ? state.kinds[next.add] : "";
   const help = {
     select: state && state.arena_from === "whole picture"
-      ? "Start with Corners: click the arena's corners 1 to 4 on the picture. Then add zones."
+      ? "Start with Floor outline: hover and click the arena floor on the Vision tab. Then add zones."
       : "Click a box to choose it; drag it, its corners or its knob. Drag the numbered corners to fine-tune the arena.",
-    corners: `Click arena corner ${(next.points || []).length + 1} of 4 ` +
-      `(${["1 bottom right", "2 top right", "3 top left", "4 bottom left"][(next.points || []).length]}, as the tag sheet names them). Escape to stop.`,
     place: `Drag out the new ${kindName} on the picture, or click to drop one. Escape to stop.`,
     calibrate: `Click the middle of one ${next.colour} token on the picture. Escape to stop.`,
   };
   note("mode-help", help[next.kind], next.kind === "select" ? "muted" : "warn");
-  $("tool-corners").setAttribute("aria-pressed", String(next.kind === "corners"));
   for (const b of document.querySelectorAll("[data-add]")) {
     b.setAttribute("aria-pressed", String(next.kind === "place" && next.add === b.dataset.add));
   }
@@ -735,9 +720,9 @@ function needCamera() {
   return false;
 }
 
+// The floor (any shape) is outlined on the Vision tab; its corners show here.
 $("tool-corners").addEventListener("click", () => {
-  if (mode.kind === "corners") return setMode({ kind: "select" });
-  if (needCamera()) setMode({ kind: "corners", points: [] });
+  window.open("/#vision", "_top");
 });
 for (const button of document.querySelectorAll("[data-add]")) {
   button.addEventListener("click", () => {
@@ -768,16 +753,6 @@ $("overlay").addEventListener("pointerdown", (event) => {
     setMode({ kind: "select" });
     act("/api/scoring/calibrate", { colour, x: at[0], y: at[1] })
       .then((ok) => ok && note("mode-help", `${colour} set from that token. Tune it with the sliders if some tokens have no ring.`, "good"));
-    return;
-  }
-  if (mode.kind === "corners") {
-    mode.points.push(at);
-    if (mode.points.length === 4) {
-      const points = mode.points;
-      setMode({ kind: "select" });
-      act("/api/scoring/corners", { points }).then((ok) => ok &&
-        note("mode-help", "Arena corners placed. Drag a numbered corner to fine-tune it; add zones next.", "good"));
-    } else setMode(mode);
     return;
   }
   if (mode.kind === "place") {

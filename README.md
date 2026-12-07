@@ -666,9 +666,11 @@ To set up the arena (once per room; then save it as a preset):
 1. Plug the USB webcam into the computer running the app, aimed down at
    the arena, and press **Get ready** (or pick the camera in the list
    and **Camera on**). Auto picks a USB camera over a laptop's own.
-2. **Corners**, then click the arena's corners 1 to 4 on the picture in
-   order: 1 bottom right, 2 top right, 3 top left, 4 bottom left, as the
-   tag sheet names them. Then drag any numbered corner to fine-tune it.
+2. **Floor outline** opens the Vision tab: pick **Floor**, hover over
+   the arena floor and click it (any shape; see "Hover-and-click outline
+   tool" below). Its corners 1 to 4 show here (1 bottom right, 2 top
+   right, 3 top left, 4 bottom left, as the tag sheet names them); drag
+   any numbered corner to fine-tune it, and the floor outline follows.
    If the corner tags are on the arena and seen, they place the corners
    by themselves (a dashed outline); corners placed by hand (orange)
    win over them until **Reset to tags**. With neither, the whole
@@ -1152,8 +1154,9 @@ smooth and shows the measured camera and vision fps on the tab. Save
 picture downloads the frame. `test` draws
 a made-up arena with tag 5 going round, for trying the tab with no
 camera; `test-notags` (Test camera, no tags) a skewed board with tokens
-and no tags, for setting the arena up by hand. Corners placed by hand on
-the Scoring tab are used here too.
+and no tags, for setting the arena up by hand. Corners dragged by hand on
+the Scoring tab are used here too, and turn the floor outline into that
+rectangle.
 
 Checked on 2026-12-06: `test_vision.py` verifies MJPG is requested before
 size and fps and that the reader thread keeps delivering frames at full
@@ -1162,11 +1165,41 @@ checked against a running Gamemaster server for the fps readout and
 smooth MJPEG feed.
 
 Needs OpenCV with aruco (`sudo apt install python3-opencv`); without it
-the tab says so and still shows `/arena/tags`. `vision.py` does this:
-GET `/api/vision` (state and tags), `/api/vision/cameras`,
-`/vision/stream.mjpg`,
-`/vision/frame.jpg`, POST `/api/vision` (settings),
-`/api/vision/start` and `/api/vision/stop`.
+the tab says so and still shows `/arena/tags` (and `test-notags` still
+renders through Pillow for trying the outline tool). `vision.py` does this:
+GET `/api/vision` (state, tags and outlines), `/api/vision/cameras`,
+`/vision/stream.mjpg`, `/vision/frame.jpg`, POST `/api/vision` (settings),
+`/api/vision/start`, `/api/vision/stop`, `/api/vision/outline/preview`,
+`/api/vision/outline/click`, `/api/vision/outline/snap` and
+`/api/vision/outlines`.
+
+### Hover-and-click outline tool
+
+The Vision tab sets up the arena floor (any shape, not only four corners),
+zones, bases, tokens and robots with one hover-and-click tool
+(`vision_outline.py`). Moving the cursor over the live feed previews the
+surface underneath with a fast colour-and-edge flood fill (a few ms on
+CPU). Clicking refines the region with a MobileSAM-class ONNX model on CPU
+when weights (`mobilesam_encoder.onnx` and `mobilesam_decoder.onnx` in
+`ROBOGAME_SAM_DIR` or `~/.local/share/robogame/models`) are present and
+finish within the time budget, and falls back to the fast outline if the
+model is missing or slow. Every point on the outline can be dragged (double-click
+an edge to add a point, right-click or Shift-click a point to remove it),
+and one tap snaps the outline to an oval or a rectangle. Outlines save to
+`match.json` immediately and sync a floor outline to `hand_corners` so
+existing Scoring and Vision views keep working.
+
+Checked on 2026-12-06: `test_vision_outline.py` covers the fast outline on
+a sample image (oval floor, rectangular zone, small token), the MobileSAM
+fallback paths (missing weights, timeout, error) and working refiner hook,
+snap to oval and rectangle, migration from `hand_corners`, and a live
+server round-trip (start `test-notags`, hover preview in ~4 ms, click
+refine, drag point, snap to oval, reload from `match.json`). The Scoring
+tab's click-the-corners mode is gone: its **Floor outline** button opens
+this tool, and `test_vision_outline.py` checks that dragging a corner there
+turns the floor outline into the new rectangle and keeps the other
+outlines. No browser on the test machine, so the page itself was checked
+for script errors with `node --check`, not clicked through.
 
 ### Counting tokens from the camera
 
