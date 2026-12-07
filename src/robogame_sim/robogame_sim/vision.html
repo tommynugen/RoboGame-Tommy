@@ -244,6 +244,16 @@
       <div id="ol-list"><p class="empty">No outlines yet. Pick Floor, Zone, Base, Token or Robot and click the camera feed.</p></div>
     </section>
     <section>
+      <h2>Robots without tags</h2>
+      <p class="hint">Clear the arena, press Learn empty floor, then put the
+        robots back. Each Robot outline is followed by how it differs from the
+        empty floor, with its heading from its shape and the way it moves.</p>
+      <div class="chips" id="track-chips"></div>
+      <button id="track-learn" title="Average a few pictures of the empty floor">Learn empty floor</button>
+      <button id="track-forget">Forget</button>
+      <div id="track-list"></div>
+    </section>
+    <section>
       <h2>Arena</h2>
       <div class="chips" id="chips"></div>
       <canvas id="plan" width="600" height="600"
@@ -462,6 +472,30 @@ function lockChip() {
   return ["good", `floor locked${how}`];
 }
 
+function trackPanel() {
+  const track = state.track || {}, robots = state.robots || [];
+  const chip = (kind, text) => `<span class="chip ${kind}">${text}</span>`;
+  $("track-chips").innerHTML = track.learning
+    ? chip("", `learning the floor (${track.progress})`)
+    : track.learned ? chip("good", `floor learned, ${track.blobs} blobs`)
+    : chip("", "empty floor not learned");
+  $("track-list").innerHTML = robots.length ? "<table><tr><th>Robot</th>"
+    + "<th>x, y cm</th><th>Heading</th><th>cm/s</th></tr>" + robots.map((r) =>
+    `<tr><td>${r.name}${r.seen ? "" : " (hidden)"}</td><td>${r.x_cm}, `
+    + `${r.y_cm}</td><td>${r.heading_deg === null ? "–"
+    : r.heading_deg.toFixed(0) + "°"}</td><td>${r.speed_cm_s}</td></tr>`
+  ).join("") + "</table>" : "";
+}
+
+$("track-learn").addEventListener("click", async () => {
+  try { state = await call("/api/vision/track", {}); trackPanel(); }
+  catch (e) { say(e.message, true); }
+});
+$("track-forget").addEventListener("click", async () => {
+  try { state = await call("/api/vision/track", {forget: true}); trackPanel(); }
+  catch (e) { say(e.message, true); }
+});
+
 function table() {
   const tags = [...state.tags].sort((a, b) => a.id - b.id);
   if (!tags.length) {
@@ -563,7 +597,22 @@ function plan() {
     ctx.fillStyle = colour("--ink");
     ctx.fillText(String(tag.id), x, y - (corner ? 12 : 20));
   }
-  if (!state.arena_found) {
+  for (const robot of state.robots || []) {
+    const x = pad + robot.x_cm * scale, y = pad + robot.y_cm * scale;
+    ctx.fillStyle = colour("--robot");
+    ctx.globalAlpha = robot.seen ? 1 : 0.45;
+    ctx.beginPath(); ctx.arc(x, y, 16, 0, 2 * Math.PI); ctx.fill();
+    if (robot.heading_deg !== null) {
+      const a = robot.heading_deg * Math.PI / 180;
+      ctx.strokeStyle = colour("--ink"); ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.moveTo(x, y);
+      ctx.lineTo(x + 32 * Math.cos(a), y + 32 * Math.sin(a)); ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = colour("--ink");
+    ctx.fillText(robot.name, x, y - 24);
+  }
+  if (!state.arena_found && !(state.robots || []).length) {
     ctx.fillStyle = colour("--muted");
     ctx.fillText("Positions need corner tags 1 to 4 in view.",
       size / 2, size / 2);
@@ -1128,7 +1177,7 @@ async function poll() {
         olSelected = null;
       }
     }
-    showFeed(); paintTokens(); chips(); table(); maps(); plan();
+    showFeed(); paintTokens(); chips(); table(); trackPanel(); maps(); plan();
     paintOutlineEditor(); paintOutlineSidebar(); paintOverlay();
     if (state.error) say(`Camera stopped: ${state.error}`, true);
     else if (state.running) say(`${state.fps} fps · ${state.tags.length} tags`);

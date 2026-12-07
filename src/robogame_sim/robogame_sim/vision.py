@@ -49,7 +49,7 @@ try:
 except ImportError:
     Image = ImageDraw = None
 
-from robogame_sim import floor_lock, token_count, vision_outline
+from robogame_sim import floor_lock, robot_track, token_count, vision_outline
 
 PAGE_NAME = "vision.html"
 TOPIC = "/arena/tags"
@@ -86,13 +86,16 @@ DEFAULTS = {
     "floor_lock": True,
     "lock_every": 1.0,
     "lock_tags": True,
+    # How many times a second the robots are followed without tags (once
+    # the empty floor is learned). Low: the host PC is slow.
+    "track_fps": 10.0,
 }
 LIMITS = {
     "width": (160, 3840), "height": (120, 2160), "fps": (1, 60),
     "arena_cm": (10.0, 1000.0), "corner_push": (-400.0, 400.0),
     "thresh_min": (3, 99), "thresh_max": (3, 199), "thresh_step": (1, 50),
     "min_perimeter": (0.001, 1.0), "jpeg_quality": (10, 95),
-    "lock_every": (0.2, 30.0),
+    "lock_every": (0.2, 30.0), "track_fps": (1.0, 30.0),
 }
 
 
@@ -491,6 +494,10 @@ class Vision:
         self.floor_lock = floor_lock.FloorLock()
         self.floor_shift = None
         self.lock_at = 0.0
+        # Tag-free robot tracking from the robot outlines and the learned
+        # empty floor (robot_track.py).
+        self.robot_track = robot_track.RobotTracker()
+        self.track_at = 0.0
 
     def say(self, text, level="info"):
         if self.book is not None:
@@ -618,6 +625,7 @@ class Vision:
                 if detector is None:
                     continue
                 self.process(frame, detector, settings, encode=False)
+                self.track_robots(frame, settings)
                 if self.lock_due(settings):
                     self.check_lock(frame)
                 frames += 1
@@ -719,6 +727,44 @@ class Vision:
         if self.on_counts is not None:
             self.on_counts(self.steady)
         return counts, found
+
+    def robot_seeds(self):
+        """[(name, (x_cm, y_cm))] for the robot outlines, where they are
+        on the picture now."""
+        if self.view_matrix is None or self.frame_size is None:
+            return []
+        width, height = self.frame_size
+        seeds = []
+        for item in self.live_outlines():
+            if item["kind"] != "robot" or len(item["points"]) < 3:
+                continue
+            u, v = robot_track.polygon_centre(item["points"])
+            (x, y), = to_cm(self.view_matrix, [(u * width, v * height)])
+            seeds.append((item["id"], (x, y)))
+        return seeds
+
+    def track_robots(self, frame, settings):
+        """Follows the robots without tags, at most track_fps a second."""
+        now = time.monotonic()
+        if self.view_matrix is None or \
+                now - self.track_at < 1.0 / settings["track_fps"]:
+            return
+        self.track_at = now
+        floor = next((o["points"] for o in self.live_outlines()
+                      if o["kind"] == "floor"), None)
+        matrix = self.view_matrix
+        try:
+            self.robot_track.step(frame, floor,
+                                  lambda pts: to_cm(matrix, pts),
+                                  self.robot_seeds(), now)
+        except Exception as error:  # a bad frame must not stop the worker
+            self.say(f"robot tracking: {error}", "error")
+
+    def learn_floor(self):
+        if self.raw is None or not self.running.is_set():
+            raise ValueError("turn the camera on first")
+        self.robot_track.learn()
+        self.say("learning the empty floor: keep the arena clear")
 
     def sample(self, x, y):
         """The hue, saturation and value round px (x, y) of the last
@@ -907,6 +953,8 @@ class Vision:
                 "outlines": self.live_outlines(),
                 "hand_corners": self.live_hand(),
                 "lock": self.lock_status(),
+                "robots": self.robot_track.state(),
+                "track": self.robot_track.status(),
                 "sam": self.refiner.status(),
                 "can_test_plain": bool(Image is not None and np is not None),
             }
@@ -1064,6 +1112,14 @@ class Vision:
                 return 200, self.snap_outline(read_body())
             elif path == "/api/vision/outlines":
                 self.set_outlines(read_body())
+            elif path == "/api/vision/track":
+                body = read_body()
+                if not isinstance(body, dict):
+                    raise ValueError("send a JSON object")
+                if body.get("forget"):
+                    self.robot_track.forget()
+                else:
+                    self.learn_floor()
             else:
                 return None
         except (RuntimeError, ValueError) as error:

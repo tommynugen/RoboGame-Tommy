@@ -1036,6 +1036,14 @@ class Scoring:
                 row[f"tag {number} speed_cm_s"] = round(
                     math.hypot(x - last[1], y - last[2]) / (now - last[0]), 1)
             self.last_robots[number] = (now, x, y)
+        # Robots followed without tags (Vision tab, robot outlines).
+        for robot in self.vision.state().get("robots", ()):
+            name = robot["name"]
+            row[f"robot {name} x_cm"] = robot["x_cm"]
+            row[f"robot {name} y_cm"] = robot["y_cm"]
+            row[f"robot {name} heading_deg"] = \
+                "" if robot["heading_deg"] is None else robot["heading_deg"]
+            row[f"robot {name} speed_cm_s"] = robot["speed_cm_s"]
         return row
 
     def write(self, event, timer):
