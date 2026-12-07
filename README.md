@@ -1786,6 +1786,50 @@ failures, auto-fixes, auto-reconnect, wiggle camera linking, and
 auto-calibration hook) and a live Gamemaster HTTP run against a
 simulated BLE bridge.
 
+Auto-calibration (`robot_calibrate.py`): no sliders to tune by hand.
+After a robot's first wiggle, and whenever **Re-calibrate** is clicked in
+its panel, the console drives it through a short test drive (about 5 s,
+ending near where it started; leave about 40 cm of clear floor round it):
+0.8 s forward and back at 0.5 m/s, 0.6 s spins each way at 3 rad/s, and a
+curve each way at 0.25 m/s and 1.5 rad/s. The overhead camera's places
+for it (the console's `/model/robot_N/odometry`, else the Vision tab's
+tagless robots or its tag) are read 20 times a second, and from them it
+measures:
+
+- top speed (m/s) and turn rate (rad/s), from the second half of each run,
+  once the robot has sped up;
+- drift (rad/s), from a straight line fitted through its heading on the
+  straight runs, so a robot that pulls to one side is caught;
+- command delay (s), from the command to the first real movement.
+
+`Chaser`'s steering is proportional only (no I or D terms): turn =
+`angular_gain` × heading error, speed = `linear_gain` × distance left,
+both capped. The calibration sets those caps to 85 % of what was
+measured, sets the two gains from the delay (gain × (delay + 0.12 s) ≈
+0.5, which gives about Chaser's hand-tuned 3.0 at a 0.05 s delay and backs
+off as the delay grows, so a slow link does not weave), and scales
+`approach_speed`, `ramp_speed`, `narrow_speed`, `turn_in_place`,
+`lead_time` and `stuck_time` to match. A drift over 0.05 rad/s gets a
+trim, in rad/s per m/s, that `Autopilot` adds to the turn while driving.
+The values are saved with the robot in `robots.json` and fed to its
+`Autopilot` and `Chaser` (made Autonomous later, or at once if it already
+is); Chaser's steering itself is unchanged. The panel shows what was
+measured, or why the last try failed (for example the camera lost it), in
+which case the old values are kept. If the robot was Autonomous it is made
+Manual for the drive and Autonomous again after. The API is
+`POST /api/connect/calibrate {"robot": N}`.
+
+Checked on 2026-12-06 with `pytest` (`test_robot_calibrate.py`, 20 tests):
+the test drive recorded in `match_sim`'s 2D arena measures its 0.5 m/s,
+3 rad/s, added delays of 0.1 and 0.2 s and drifts of +0.3 and −0.2 rad/s;
+with 3 mm and 0.01 rad of camera noise the values stay within 10 % and no
+false trim is added; the trim drives a drifting robot straight; the
+values reach a running Autopilot's Chaser; the live drive, run on a fake
+clock against `match_sim`, measures the robot and always ends with a stop;
+and Re-calibrate through `/api/connect/calibrate` saves values per robot,
+runs again when asked, and keeps the old values when a drive fails. Not
+yet run on a real robot.
+
 Pick a robot in the list, or with keys 1 to 9, and make it Autonomous.
 The console then drives it on `/robot_N/cmd_vel` with `Chaser`, the
 steering `chase_node` uses, so it plans round platforms, lines up for

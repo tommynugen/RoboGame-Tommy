@@ -46,6 +46,7 @@ All in `src/robogame_sim/robogame_sim/` unless given.
 | `setup.html` | the app's Setup tab (`#setup`, page at `/setup`): the real-arena steps, build to go, over `/api/setup` in `gamemaster.py` |
 | `ble_bridge.py` | the console's BLE bridge Start/Stop: runs `bridge.launch.py`, reads its log lines for which robots are found or connected |
 | `autopilot.py` | the console's driving: command queue and chase mode, on `Chaser` |
+| `robot_calibrate.py` | auto-calibration: a short test drive watched by the camera gives top speed, turn rate, drift and delay, and from them the `Chaser` values and drift trim saved per robot; `run_sim_test_drive` does it in `match_sim` |
 | `vision.py` + `vision.html` | the app's Vision tab (`#vision`, page at `/vision`): arena camera, AprilTags, robot places, `/arena/tags` |
 | `floor_lock.py` | the Vision tab's floor lock: matches the picture to the one taken when the outlines were saved (ORB, edges as backup, corner tags last) and moves the outlines and corners to follow a nudged camera |
 | `robot_track.py`, `robot_ids.py` | the Vision tab's robots without tags: blobs against the learned empty floor, tracks kept by name; CPU or team from the base a robot is clicked on, names put back by base or a CPU robot's wiggle |

@@ -53,7 +53,7 @@ from rclpy.time import Time
 from sensor_msgs.msg import JointState
 from std_msgs.msg import String
 
-from robogame_sim import arena_layout, autopilot, pairing
+from robogame_sim import arena_layout, autopilot, pairing, robot_calibrate
 from robogame_sim.active_arena import LATCHED, TOPIC as ARENA_TOPIC
 from robogame_sim.autopilot import Autopilot
 from robogame_sim.chase import yaw_from_quaternion
@@ -345,6 +345,26 @@ class RobotConsole(Node):
         self.assign_publisher.publish(String(data=json.dumps(
             {"address": address, "robot": robot_id})))
 
+    def _chaser_options_for(self, robot_id):
+        opts = dict(self.chaser_options)
+        drift_trim = 0.0
+        if self.connector is not None:
+            cal = self.connector.calibration_of(robot_id)
+            if cal:
+                cal_opts, drift_trim = robot_calibrate.extract_autopilot_options(
+                    cal)
+                opts.update(cal_opts)
+        return opts, drift_trim
+
+    def apply_calibration(self, robot_id, calibration):
+        """Feeds newly calibrated driving values into an active Autopilot."""
+        robot = self.robots.get(int(robot_id))
+        if robot is None or robot.autopilot is None:
+            return
+        cal_opts, drift_trim = robot_calibrate.extract_autopilot_options(
+            calibration)
+        robot.autopilot.set_calibration(cal_opts, drift_trim=drift_trim)
+
     def set_autonomous(self, robot, on):
         if on == (robot.autopilot is not None):
             return
@@ -354,8 +374,9 @@ class RobotConsole(Node):
                 raise ValueError(
                     f"robot {robot.id} has no position, so it can only be "
                     "driven by hand: autonomy needs the arena camera")
+            opts, drift_trim = self._chaser_options_for(robot.id)
             robot.autopilot = Autopilot(robot.id, self.terrain,
-                                        **self.chaser_options)
+                                        drift_trim=drift_trim, **opts)
             robot.autopilot.stow()
             if robot.arm is not None:
                 robot.autopilot.set_arm(*robot.arm)
@@ -573,6 +594,8 @@ class RobotConsole(Node):
                 "wiggle": meta.get("wiggle"),
                 "calibrated": meta.get("calibrated", False),
                 "calibration": meta.get("calibration"),
+                "calibration_data": meta.get("calibration_data"),
+                "calibration_error": meta.get("calibration_error"),
                 "tag": (self.tag_robots.tag_of(robot.id)
                         if self.tag_robots is not None else None),
             })
