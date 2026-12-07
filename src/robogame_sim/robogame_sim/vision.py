@@ -49,7 +49,8 @@ try:
 except ImportError:
     Image = ImageDraw = None
 
-from robogame_sim import floor_lock, robot_track, token_count, vision_outline
+from robogame_sim import (floor_lock, robot_connect, robot_ids, robot_track,
+                          token_count, vision_outline)
 
 PAGE_NAME = "vision.html"
 TOPIC = "/arena/tags"
@@ -498,6 +499,17 @@ class Vision:
         # empty floor (robot_track.py).
         self.robot_track = robot_track.RobotTracker()
         self.track_at = 0.0
+        # Which robot is which (robot_ids.py): names in doubt, the Scoring
+        # tab's zones (a Base zone's team owns the base under it), and
+        # drive(robot number, m/s, rad/s) for the wiggle check, set by
+        # the app to Connect robots' driving.
+        self.ids = robot_ids.Identifier()
+        self.base_zones = None
+        self.drive = None
+        self.wiggling = None
+        self.wiggle_thread = None
+        self.wiggled_at = {}
+        self.wiggle_step = robot_connect.WIGGLE_STEP
 
     def say(self, text, level="info"):
         if self.book is not None:
@@ -757,8 +769,113 @@ class Vision:
             self.robot_track.step(frame, floor,
                                   lambda pts: to_cm(matrix, pts),
                                   self.robot_seeds(), now)
+            self.check_ids(now)
         except Exception as error:  # a bad frame must not stop the worker
             self.say(f"robot tracking: {error}", "error")
+
+    def uv_to_cm(self):
+        """A function from (u, v) shares of the picture to arena cm, or
+        None while the arena is not known."""
+        matrix, size = self.view_matrix, self.frame_size
+        if matrix is None or size is None:
+            return None
+        width, height = size
+        return lambda points: to_cm(matrix, [(u * width, v * height)
+                                             for u, v in points])
+
+    def zones(self):
+        return self.base_zones() if self.base_zones is not None else ()
+
+    def check_ids(self, now):
+        """Puts back the names of robots tracking may have lost or mixed
+        up: by their starting bases, else by wiggling a CPU robot."""
+        doubt = self.ids.update(self.robot_track.state(), now)
+        if not doubt:
+            return
+        outlines = self.live_outlines()
+        roles = robot_ids.robots(outlines)
+        uv_cm = self.uv_to_cm()
+        bases = {o["id"]: uv_cm(o["points"]) for o in outlines
+                 if o["kind"] == "base"} if uv_cm is not None else {}
+        places = robot_ids.by_bases(doubt, roles,
+                                    self.robot_track.blobs_now(), bases)
+        if places:
+            self.robot_track.rebind(places)
+            for name in places:
+                self.ids.settle(name, "base")
+                self.say(f"{roles[name]['name']} ({roles[name]['label']}) "
+                         "found on its base")
+        for name in doubt:
+            role = roles.get(name) or {}
+            if name in places or role.get("role") != robot_ids.CPU or \
+                    role.get("robot") is None or self.drive is None or \
+                    self.wiggling is not None or now - self.wiggled_at.get(
+                        name, -math.inf) < robot_ids.WIGGLE_GAP_S:
+                continue
+            self.wiggling = name
+            self.wiggled_at[name] = now
+            self.wiggle_thread = threading.Thread(
+                target=self.wiggle, args=(name, role), daemon=True)
+            self.wiggle_thread.start()
+            break
+
+    def wiggle(self, name, role):
+        """Turns CPU robot name left and right for a moment and gives its
+        name to the blob that turned (as Connect robots does)."""
+        number, step = role["robot"], self.wiggle_step
+        try:
+            self.say(f"{role['name']} (CPU) lost: wiggling robot {number} "
+                     "to find it")
+            before = self.robot_track.blobs_now()
+            try:
+                self.drive(number, 0.0, robot_connect.WIGGLE_ANGULAR)
+                time.sleep(step)
+                during = self.robot_track.blobs_now()
+                self.drive(number, 0.0, -robot_connect.WIGGLE_ANGULAR)
+                time.sleep(step)
+            finally:
+                try:
+                    self.drive(number, 0.0, 0.0)  # always stop it
+                except Exception:
+                    pass
+            time.sleep(step)
+            found = robot_ids.wiggle_match(
+                before, during, self.robot_track.blobs_now())
+            if found is None:
+                self.say(f"wiggled robot {number}, but no one robot was seen "
+                         "to turn", "warn")
+                return
+            self.robot_track.rebind({name: (found["x"], found["y"])})
+            self.ids.settle(name, "wiggle")
+            self.say(f"{role['name']} (CPU) found by its wiggle")
+        except Exception as error:
+            self.say(f"wiggle check for {role['name']}: {error}", "warn")
+        finally:
+            self.wiggling = None
+
+    def robot_rows(self):
+        """The tracked robots, each with its side (label CPU or the
+        team's name), how sure its name is, and where it is on the
+        picture (u, v)."""
+        rows = self.robot_track.state()
+        roles = robot_ids.robots(self.live_outlines())
+        matrix, size = self.view_matrix, self.frame_size
+        places = []
+        if rows and matrix is not None and size is not None:
+            back = np.linalg.inv(np.asarray(matrix, np.float64))
+            places = [(x / size[0], y / size[1]) for x, y in to_cm(
+                back, [(r["x_cm"], r["y_cm"]) for r in rows])]
+        for index, row in enumerate(rows):
+            role = roles.get(row["name"]) or robot_ids.side(row["name"])
+            how, why = self.ids.state(row["name"])
+            row.update(title=role["name"], role=role["role"],
+                       team=role["team"], label=role["label"],
+                       robot=role["robot"], id=how, id_why=why,
+                       wiggling=self.wiggling == row["name"])
+            if places:
+                row["u"], row["v"] = (round(float(p), 4)
+                                      for p in places[index])
+        return rows
 
     def learn_floor(self):
         if self.raw is None or not self.running.is_set():
@@ -920,6 +1037,7 @@ class Vision:
     # The page
 
     def state(self):
+        robots = self.robot_rows()
         with self.lock:
             age = time.monotonic() - self.tags_at if self.tags_at else None
             tags = self.tags if age is not None and age < STALE else []
@@ -953,7 +1071,7 @@ class Vision:
                 "outlines": self.live_outlines(),
                 "hand_corners": self.live_hand(),
                 "lock": self.lock_status(),
-                "robots": self.robot_track.state(),
+                "robots": robots,
                 "track": self.robot_track.status(),
                 "sam": self.refiner.status(),
                 "can_test_plain": bool(Image is not None and np is not None),
@@ -1006,6 +1124,8 @@ class Vision:
         if not isinstance(body, dict):
             raise ValueError("send a JSON object")
         cleaned = vision_outline.clean_outlines(body.get("outlines", []))
+        # A robot clicked on a base starts there and takes its owner's side.
+        cleaned = robot_ids.register(cleaned, self.uv_to_cm(), self.zones())
         floor = next((o for o in cleaned if o["kind"] == "floor"), None)
         floor_corners = (vision_outline.floor_to_corners(floor["points"])
                          if floor is not None else None)

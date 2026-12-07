@@ -1301,6 +1301,49 @@ Checked 2026-12-06: pytest (a crossing pair keeps names, heading from motion,
 blobs found on made-up pictures, the CSV columns). Not yet tried on the real
 camera or a driving robot.
 
+#### CPU or team, and names put back
+
+Each robot knows whether it is **CPU** (it drives itself) or a team's (a
+player drives it) (`robot_ids.py`). Give each **Base** outline an
+**Owner** first: CPU, a team signed up on the Teams tab, or nobody. A base
+with no owner takes the team of the Scoring tab's Base zone under it, if
+it has one (the Teams tab itself has no way to mark bases). Then clicking
+a robot with the Robot tool registers it: its starting base is the Base
+outline under it, and it takes that base's owner as its side (else Team).
+Its **Side** and **Robot no.** (its Bluetooth number) can be changed in
+the box under the feed. A robot clicked off every base starts on the one
+base its side owns, if there is just one.
+
+Tracking can still lose a robot (hidden for over 1.5 s) or mix two up
+(they came within 12 cm of each other). Those robots read **unsure**, and
+their names are put back:
+
+1. **By base.** A robot in doubt whose starting base holds just one blob
+   is that blob (before a match, or when the robots are put back).
+2. **By wiggle.** A CPU robot in doubt with its Robot no. set is turned
+   left and right for 0.3 s each way (as Connect robots does, through its
+   drive command) and the blob that turned 10° or more in place, while
+   moving under 6 cm, is it. Two blobs turning about as much means it
+   cannot tell, so it tries again 5 s later. Team robots are never
+   wiggled: a player is driving them.
+
+When one of two robots that touched is put right, the other is put right
+with it. The feed draws each tracked robot with its name and side (CPU
+in blue, teams in amber, dashed while unsure). The robot table and the
+plan show the same. The match CSV gets `robot NAME side` (CPU or the
+team) and `robot NAME id` (tracked, base, wiggle or unsure) columns.
+
+Checked 2026-12-06: pytest (`test_robot_ids.py`: a robot clicked on a base
+takes its owner, a side set by hand wins, the Scoring tab's Base zone owns
+a base with no owner, touching then parting puts both in doubt, a robot
+hidden too long is lost, bases give back names, the tracker swaps two
+back, the wiggle match on blob lists and on made-up pictures, and two
+robots swapped on made-up pictures recovered by base and by wiggle with
+the CSV columns). Also the Vision worker running live on a scripted
+camera at 30 fps (two robots registered, swapped, and recovered by base,
+then by a wiggle through a stand-in drive). Not yet tried on the real
+camera or real robots, or the page in a browser.
+
 ## Real robots placed by the camera
 
 To make a real robot autonomous, the console needs its place. Each real

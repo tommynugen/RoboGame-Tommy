@@ -605,6 +605,9 @@ class Scoring:
         teams.points = team_points
         vision.on_tokens = self.absorb
         vision.on_outlines = self.absorb_outlines
+        # A Base zone's team owns the Vision tab's Base outline on it.
+        vision.base_zones = lambda: [z for z in self.config["zones"]
+                                     if z["kind"] == "base"]
         self.apply()
         if teams.match_duration != self.config["match_seconds"]:
             try:
@@ -1044,6 +1047,9 @@ class Scoring:
             row[f"robot {name} heading_deg"] = \
                 "" if robot["heading_deg"] is None else robot["heading_deg"]
             row[f"robot {name} speed_cm_s"] = robot["speed_cm_s"]
+            # CPU or the team's name, and how sure its name is.
+            row[f"robot {name} side"] = robot.get("label", "")
+            row[f"robot {name} id"] = robot.get("id", "")
         return row
 
     def write(self, event, timer):

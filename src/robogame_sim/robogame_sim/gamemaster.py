@@ -191,6 +191,8 @@ def handler(console=None, sim=None, book=None, bridge=None, vision=None,
         connector = RobotConnector(
             bridge=bridge, console=console, vision=vision,
             tags=tags, book=book)
+    if connector is not None and vision.drive is None:
+        vision.drive = connector.drive
     if console is not None:
         from robogame_sim import robot_console
         console_page = robot_console.PAGE
