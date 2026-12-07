@@ -47,6 +47,7 @@ All in `src/robogame_sim/robogame_sim/` unless given.
 | `ble_bridge.py` | the console's BLE bridge Start/Stop: runs `bridge.launch.py`, reads its log lines for which robots are found or connected |
 | `autopilot.py` | the console's driving: command queue and chase mode, on `Chaser` |
 | `vision.py` + `vision.html` | the app's Vision tab (`#vision`, page at `/vision`): arena camera, AprilTags, robot places, `/arena/tags` |
+| `floor_lock.py` | the Vision tab's floor lock: matches the picture to the one taken when the outlines were saved (ORB, edges as backup, corner tags last) and moves the outlines and corners to follow a nudged camera |
 | `chase_runs.py` + `chase.html` | the app's Chase tab (`#chase`, page at `/chase`): runs `chase_sim --json` and the Gazebo chase suite, scores them, `/api/chase` |
 | `app_log.py` + `app_log.html` | the app's Logs tab (`#logs`, page at `/logs`): log lines by source (editor, console, teleop, vision, sim, bridge, app) and `/api/logs` |
 | `teams.py` + `teams.html`, `signup.html`, `qr.py` | the app's Teams tab (`#teams`): QR code to the phones' team sign-up page (port 8767, open to the network), teams and token points, `/game/teams` |

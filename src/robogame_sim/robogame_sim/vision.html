@@ -319,6 +319,12 @@
           Arena outline</label>
         <label class="check"><input type="checkbox" id="draw_grid">
           Quarter lines</label>
+        <h3>Floor lock</h3>
+        <label class="check"><input type="checkbox" id="floor_lock">
+          Keep the floor and zones in place when the camera is nudged</label>
+        <div id="lock_every"></div>
+        <label class="check"><input type="checkbox" id="lock_tags">
+          Use the corner tags when the picture cannot be matched</label>
         <div class="bar">
           <button type="submit" class="primary">Apply</button>
           <button type="button" id="reset">Defaults</button>
@@ -331,7 +337,8 @@
 <script>
 const $ = (id) => document.getElementById(id);
 const NUMBERS = ["arena_cm", "corner_push", "thresh_min", "thresh_max",
-  "thresh_step", "min_perimeter", "width", "height", "fps", "jpeg_quality"];
+  "thresh_step", "min_perimeter", "width", "height", "fps", "jpeg_quality",
+  "lock_every"];
 // Each setting a slider, as on the Scoring tab: drag it, or tap its
 // number to type it. [label, slider min, max, step, typed min, max, unit]
 const SLIDERS = {
@@ -345,19 +352,22 @@ const SLIDERS = {
   height: ["Height", 240, 1080, 8, 120, 2160, " px"],
   fps: ["Frames a second", 1, 60, 1, 1, 60, ""],
   jpeg_quality: ["Picture quality", 10, 95, 5, 10, 95, " %"],
+  lock_every: ["Match the picture every", 0.2, 5, 0.1, 0.2, 30, " s"],
 };
 const controls = {};
 for (const [key, [label, min, max, step, typeMin, typeMax, unit]] of Object.entries(SLIDERS)) {
   controls[key] = slider({ label, min, max, step, typeMin, typeMax, unit });
   $(key).append(controls[key]);
 }
-const CHECKS = ["draw_tags", "draw_arena", "draw_grid"];
+const CHECKS = ["draw_tags", "draw_arena", "draw_grid", "floor_lock",
+  "lock_tags"];
 const CORNERS = [1, 2, 3, 4];
 const OTHER = "other:";  // the Other choice, not a camera
 const DEFAULTS = {
   arena_cm: 112, corner_push: 40, thresh_min: 3, thresh_max: 53,
   thresh_step: 4, min_perimeter: 0.02, width: 1280, height: 720, fps: 60,
   jpeg_quality: 75, draw_tags: true, draw_arena: true, draw_grid: false,
+  floor_lock: true, lock_every: 1, lock_tags: true,
 };
 let state = null;
 let tagRobots = null;
@@ -426,6 +436,8 @@ function chips() {
   if (hasFloor) list.push(["good", "floor outlined"]);
   else list.push(state.arena_found ? ["good", "corners 1–4 found"]
     : ["bad", "no floor outline or corner tags"]);
+  const lock = lockChip();
+  if (lock) list.push(lock);
   list.push(state.ros ? ["good", "ROS /arena/tags"] : ["", "no ROS"]);
   $("chips").replaceChildren(...list.map(([kind, text]) => {
     const chip = document.createElement("span");
@@ -433,6 +445,21 @@ function chips() {
     chip.textContent = text;
     return chip;
   }));
+}
+
+// The floor lock's badge: whether the outlines are held to the picture.
+function lockChip() {
+  const lock = state.lock;
+  if (!lock || !state.running) return null;
+  const by = { features: "picture", edges: "edges", tags: "corner tags" };
+  const how = by[lock.method] ? ` by ${by[lock.method]}` : "";
+  if (lock.state === "off") return ["", "floor lock off"];
+  if (lock.state === "no floor") return ["", "floor lock: nothing outlined"];
+  if (lock.state === "lost") return ["bad", "floor lock lost: outlines held"];
+  if (lock.state === "following") {
+    return ["good", `floor lock following${how}, moved ${lock.moved_px} px`];
+  }
+  return ["good", `floor locked${how}`];
 }
 
 function table() {
