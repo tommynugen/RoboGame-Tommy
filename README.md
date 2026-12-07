@@ -993,6 +993,64 @@ headless Chromium on the phone page: tapping a picked choice again
 clears it, and picking a multiplier another zone has (or the colour the
 other token has) moves it, clearing the old pick.
 
+### Phone view: the live arena on team and spectator phones
+
+Once a team signs up, its phone turns into a live view of the arena
+(`/live` on the sign-up server); scanning the QR code again goes straight
+there, and **Change team name or picks** goes back to the form. The
+Teams tab's **Phone view** card has a second QR code, for spectators
+(`/watch`): the same view with no sign-up and no team.
+
+The card picks what every phone shows:
+
+- **Phones show**: a **Drawn map** (the arena from the Scoring tab's
+  match settings: floor outline, zones and bases, with the tokens and
+  robots the overhead camera finds, in cm) or **Live video** (the
+  camera's clean picture, with the same labels drawn over it).
+- Four switches on the **Everyone** row: **Tokens**, **Own robot** (the
+  Robot outline on the Vision tab whose team is this team), **Other
+  robots** (CPU robots and other teams') and **Scores**. Each team, and
+  the spectators as one group, has its own row where each label can be
+  **On**, **Off** or **Same** (follows the Everyone row). Spectators have
+  no robot of their own.
+
+A switch reaches the phones at once: each phone holds one event stream
+(`/api/live/events?id=<team id>`, server-sent events) and the server
+sends it a new view when a switch flips, and otherwise only when the
+arena or scores change. What a switch hides is left out of what that
+phone is sent, not just hidden on the page. The match clock shows at the
+top of every phone.
+
+The Gamemaster PC may be slow, so the phones share the work: the map is
+built at most 4 times a second however many phones watch, and the video
+is one picture, 480 px wide, JPEG quality 55, at most 6 a second,
+encoded once for every phone (`/live/video.mjpg`, sent only while Live
+video is picked). The code is in `phone_view.py`; the page is
+`live.html`.
+
+The tab sets it all with POST `/api/teams/phone`: `{"mode": "map" |
+"video"}`, `{"show": {label: true | false}}` for everyone, or `{"team":
+<team id> | "spectator", "show": {label: true | false | null}}` for one
+row (null is Same). It is kept in `teams.json` under `phone`, and the
+tab's state gains `phone` and `watch_url`. GET `/api/teams/watch-qr.svg`
+is the spectators' QR code. A phone can also read its view once at
+`/api/live?id=<team id>` (no id: a spectator's).
+
+Checked 2026-12-06: tests (`test_phone_view.py`: the switches for
+everyone, per team and for spectators, with overrides winning, null
+going back, kept over a restart and dropped with their team; bad
+switches refused; what each phone is sent; the map from the Vision tab;
+the pages, the join code through the tunnel, and a switch reaching an
+open event stream within 2 s; the video made 320 px wide from a 1280 px
+frame, once per camera frame), the full suite in the robogame distrobox
+(470 pass), and live without ROS: the Gamemaster with the test camera,
+a team's phone and a spectator's at 390 x 844 in headless Chrome
+(Playwright) beside the Teams tab. Turning Tokens off for everyone took
+them off both phones in under 50 ms, Scores off for spectators hid them
+on the spectator's phone only, and Live video showed the 480 px picture
+on the team's phone within 0.2 s. Not yet tried on a real phone or with
+robots on the Vision tab.
+
 ### Phones on any network: the Public link
 
 A phone on mobile data, or on another Wi-Fi, cannot reach this
@@ -1009,7 +1067,8 @@ Since that address is open to the whole internet, every request that
 comes through the tunnel must carry the join code, 6 letters and numbers
 made fresh each time the link starts, so an old link or a guessed
 address gets "This sign-up link has run out". The tunnel still reaches
-only the sign-up page and `/api/signup`, and the 64 team cap stays. The
+only the sign-up page and `/api/signup` and the live view below, and the
+64 team cap stays. The
 switch is POST `/api/teams/public {"on": true | false}`; the tab's state
 gains `public`, `public_up`, `public_note` and `lan_url`.
 

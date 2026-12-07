@@ -38,6 +38,13 @@ tunnel (cloudflared, free, no account) to the sign-up server, and the QR
 code then shows its https://....trycloudflare.com address with a join
 code. Requests that come through the tunnel need that code, and each
 start makes a new one, so an old link stops working.
+
+Once signed up, a phone shows the arena live (/live, live.html): a drawn
+map or the camera's picture, with tokens, robots and scores labelled as
+the Teams tab's Phone view switches allow (phone_view.py). The tab's
+second QR code is for spectators: the same view at /watch, with no team.
+Changes reach the phones at once over one event stream each
+(/api/live/events).
 """
 
 import json
@@ -52,11 +59,12 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
-from robogame_sim import qr
+from robogame_sim import phone_view, qr
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 TAB_PAGE = os.path.join(HERE, "teams.html")
 SIGNUP_PAGE = os.path.join(HERE, "signup.html")
+LIVE_PAGE = os.path.join(HERE, "live.html")
 FILE_NAME = "teams.json"
 TOPIC = "/game/teams"
 PORT = 8767
@@ -283,6 +291,12 @@ class Teams:
         self.public = None
         self.code = None
         self.public_note = ""
+        # The phones' live view: the Gamemaster's switches, and functions
+        # giving the arena's map (phone_view.arena_map) and the small
+        # video (phone_view.SmallVideo.next). Set by scoring.Scoring.
+        self.phone = phone_view.PhoneView()
+        self.arena = None
+        self.video = None
         self.load()
 
     def say(self, text, level="info"):
@@ -316,6 +330,7 @@ class Teams:
             self.teams = {key: team for key, team in
                           saved.get("teams", {}).items()
                           if isinstance(team, dict) and "name" in team}
+            self.phone.load(saved.get("phone"))
         except (OSError, ValueError, AttributeError) as error:
             self.say(f"Could not read {self.path}: {error}", "warn")
 
@@ -329,10 +344,12 @@ class Teams:
                            "v2_colours": self.v2_colours,
                            "match_duration": self.match_duration,
                            "counts": self.counts, "teams": self.teams,
-                           "adjust": self.adjust},
+                           "adjust": self.adjust,
+                           "phone": self.phone.saved()},
                           file, indent=1)
         if self.publish is not None:
             self.publish(json.dumps(self.message()))
+        self.phone.poke()
 
     def message(self):
         self._sync_timer()
@@ -847,6 +864,7 @@ class Teams:
             if team is None:
                 raise ValueError("no such team")
             self.adjust.pop(key, None)
+            self.phone.forget(key)
             if self._frozen_scores is not None:
                 self._frozen_scores.pop(key, None)
             self.save()
@@ -854,12 +872,52 @@ class Teams:
 
     def clear(self):
         with self.lock:
+            for key in self.teams:
+                self.phone.forget(key)
             self.teams.clear()
             self.adjust.clear()
             if self._frozen_scores is not None:
                 self._frozen_scores.clear()
             self.save()
         self.say("All teams removed.")
+
+    # The phones' live view
+
+    def set_phone(self, body):
+        """The Phone view switches, from the Teams tab: see
+        phone_view.PhoneView.change."""
+        with self.lock:
+            said = self.phone.change(body, self.teams)
+            who = body.get("team")
+            if who == phone_view.SPECTATOR:
+                said = f"Spectators: {said}"
+            elif who is not None:
+                said = f"{self.teams[who]['name']}: {said}"
+            self.save()
+        if said:
+            self.say(f"Phone view: {said}")
+
+    def live(self, key):
+        """What the phone of team key (None or unknown: a spectator)
+        sees now: phone_view.for_phone, plus the timer and ruleset."""
+        with self.lock:
+            finished = self._sync_timer()
+            if finished and self.publish is not None:
+                self.publish(json.dumps(self.message()))
+            team = self.teams.get(key)
+            if team is None:
+                key = None
+            scores = [{"id": k, "name": t["name"],
+                       "score": self.score(t, k)}
+                      for k, t in sorted(self.teams.items(),
+                                         key=lambda kv: kv[1]["updated"])]
+            timer = self._timer_snapshot()
+            ruleset = self.ruleset
+        arena = self.arena() if self.arena is not None else None
+        out = phone_view.for_phone(self.phone, arena, scores, key,
+                                   team["name"] if team else None)
+        out.update(timer=timer, ruleset=ruleset)
+        return out
 
     # The Gamemaster's routes, for the Teams tab
 
@@ -871,6 +929,12 @@ class Teams:
         if self.public:
             return f"{self.public}/?code={self.code}"
         return self.lan_url()
+
+    def watch_url(self):
+        """The spectators' QR code's address: the live view, no team."""
+        if self.public:
+            return f"{self.public}/watch?code={self.code}"
+        return self.lan_url() + "watch"
 
     # The public link, for phones on any network
 
@@ -956,7 +1020,11 @@ class Teams:
                                sorted(self.teams.items(),
                                       key=lambda kv: kv[1]["updated"])],
                      "serving": self.server is not None, "error": self.error,
-                     "topic": TOPIC}
+                     "topic": TOPIC, "watch_url": self.watch_url(),
+                     "phone": dict(self.phone.saved(),
+                                   labels=list(phone_view.LABELS),
+                                   modes=list(phone_view.MODES),
+                                   video=self.video is not None)}
         if finished:
             self.say("Match time is up; scores are frozen.")
         return reply
@@ -966,6 +1034,8 @@ class Teams:
             return 200, self.state()
         if path == "/api/teams/qr.svg":
             return 200, qr.svg(self.url()).encode(), "image/svg+xml"
+        if path == "/api/teams/watch-qr.svg":
+            return 200, qr.svg(self.watch_url()).encode(), "image/svg+xml"
         return None
 
     def post(self, path, read_body):
@@ -989,6 +1059,9 @@ class Teams:
                 body = read_body()
                 self.add_points(body.get("id"), body.get("delta"),
                                 body.get("value"))
+                return 200, self.state()
+            if path == "/api/teams/phone":
+                self.set_phone(read_body())
                 return 200, self.state()
             if path == "/api/teams/remove":
                 self.remove(read_body().get("id"))
@@ -1035,8 +1108,25 @@ DENIED = (b"<!doctype html><meta name=viewport content='width=device-width'>"
           b"run out. Scan the QR code on the Gamemaster again.</p>")
 
 
+# A phone's event stream sends what changed at most this often, and a
+# comment line after this long quiet so it is not taken for dead (s).
+LIVE_EVERY = 1.0 / phone_view.MAP_HZ
+LIVE_PING = 15.0
+
+
+def live_key(view):
+    """What a phone's view is compared by: all but the seconds left on a
+    running clock, which the phone counts down itself."""
+    timer = dict(view.get("timer") or {})
+    if timer.get("state") == "running":
+        timer.pop("remaining", None)
+    return json.dumps(dict(view, timer=timer), sort_keys=True)
+
+
 def signup_handler(teams):
-    """The phones' side: the sign-up page and /api/signup, nothing else."""
+    """The phones' side: the sign-up page and /api/signup, and the live
+    view (/live for a team, /watch for spectators) with /api/live, its
+    event stream and the small video. Nothing else."""
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "robogame_signup"
@@ -1057,13 +1147,23 @@ def signup_handler(teams):
         def do_GET(self):
             url = urlsplit(self.path)
             if not teams.allows(self.headers, url.query):
-                if url.path == "/api/signup":
+                if url.path.startswith("/api/"):
                     return self.reply(403, {"error": "this link has run "
                                             "out; scan the QR code again"})
                 return self.reply(403, DENIED, HTML)
             if url.path in ("/", "/index.html"):
                 with open(SIGNUP_PAGE, "rb") as file:
                     return self.reply(200, file.read(), HTML)
+            if url.path in ("/live", "/watch"):
+                with open(LIVE_PAGE, "rb") as file:
+                    return self.reply(200, file.read(), HTML)
+            if url.path == "/api/live":
+                key = parse_qs(url.query).get("id", [None])[0]
+                return self.reply(200, teams.live(key))
+            if url.path == "/api/live/events":
+                return self.events(parse_qs(url.query).get("id", [None])[0])
+            if url.path == "/live/video.mjpg":
+                return self.video()
             if url.path == "/api/signup":
                 key = parse_qs(url.query).get("id", [None])[0]
                 with teams.lock:
@@ -1077,6 +1177,62 @@ def signup_handler(teams):
                         "max_points": MAX_POINTS, "max_name": MAX_NAME,
                         "team": {"id": key, **team} if team else None})
             self.reply(404, {"error": "not found"})
+
+        def events(self, key):
+            """Server-sent events: the phone's view at once, then each
+            time it changes (a switch at once, the arena up to MAP_HZ a
+            second), until the phone goes."""
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Accel-Buffering", "no")
+            self.end_headers()
+            # wait() gives at once on a switch, else after LIVE_EVERY.
+            version, sent, quiet = None, None, time.monotonic()
+            try:
+                while teams.server is not None:
+                    version = teams.phone.wait(version, LIVE_EVERY)
+                    view = teams.live(key)
+                    now = time.monotonic()
+                    key_now = live_key(view)
+                    if key_now != sent:
+                        self.wfile.write(phone_view.event(view))
+                        sent, quiet = key_now, now
+                    elif now - quiet > LIVE_PING:
+                        self.wfile.write(b": still here\n\n")
+                        quiet = now
+                    else:
+                        continue
+                    self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                pass
+
+        def video(self):
+            """The camera's small picture as MJPEG, while the phones are
+            set to video."""
+            if teams.video is None or teams.phone.mode != "video":
+                return self.reply(409, {"error": "the phones show the map"})
+            boundary = "robogameframe"
+            self.send_response(200)
+            self.send_header("Content-Type",
+                             f"multipart/x-mixed-replace; boundary={boundary}")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            number = 0
+            try:
+                while teams.server is not None and \
+                        teams.phone.mode == "video":
+                    number, jpeg = teams.video(number)
+                    if jpeg is None:
+                        time.sleep(0.5)
+                        continue
+                    self.wfile.write(
+                        f"--{boundary}\r\nContent-Type: image/jpeg\r\n"
+                        f"Content-Length: {len(jpeg)}\r\n\r\n".encode()
+                        + jpeg + b"\r\n")
+                    self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                pass
 
         def do_POST(self):
             url = urlsplit(self.path)

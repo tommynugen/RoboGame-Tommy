@@ -53,6 +53,7 @@ All in `src/robogame_sim/robogame_sim/` unless given.
 | `chase_runs.py` + `chase.html` | the app's Chase tab (`#chase`, page at `/chase`): runs `chase_sim --json` and the Gazebo chase suite, scores them, `/api/chase` |
 | `app_log.py` + `app_log.html` | the app's Logs tab (`#logs`, page at `/logs`): log lines by source (editor, console, teleop, vision, sim, bridge, app) and `/api/logs` |
 | `teams.py` + `teams.html`, `signup.html`, `qr.py` | the app's Teams tab (`#teams`): QR code to the phones' team sign-up page (port 8767, open to the network), teams and token points, `/game/teams` |
+| `phone_view.py` + `live.html` | the phones' live arena after sign-up (`/live`) and the spectators' (`/watch`): map or small video, the Teams tab's Phone view switches |
 | `perception.py` | real robots' places from their camera tags (`/model/robot_N/odometry`), arena_perception's autonomy_node, gazebo_viz_node, assign_controllers and controllers.yaml from the console |
 | `sim_view.py` + `gazebo.html` | the app's Gazebo tab (`#gazebo`, page at `/gazebo`): the running Gazebo world drawn live with three.js from gz-transport (scene, poses, play/pause/step/reset), `/api/gazebo` |
 | `sim_runner.py`, `sim_camera.py` | the editor's Launch in Gazebo with every launch option, and its Gazebo camera panel (talks to `fpv_toggle`) |

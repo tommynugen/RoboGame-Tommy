@@ -14,7 +14,7 @@ setup(
                                  'robot_console.html', 'gamemaster.html',
                                  'app_log.html', 'vision.html',
                                  'upkeep.html', 'chase.html', 'setup.html',
-                                 'teams.html', 'signup.html',
+                                 'teams.html', 'signup.html', 'live.html',
                                  'gazebo.html', 'howto.html', 'sim.html',
                                  'robot_lab.html', 'scoring.html']},
     data_files=[

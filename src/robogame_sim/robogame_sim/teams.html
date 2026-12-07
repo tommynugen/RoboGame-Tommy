@@ -86,6 +86,16 @@
             text-align: center; }
   #big .names { font-size: clamp(14px, 2.4vh, 26px); color: #444; text-align: center;
                 max-width: 90vw; }
+  /* Phone view: the switches table and the spectators' QR code. */
+  #phone-table td, #phone-table th { text-align: center; }
+  #phone-table td:first-child, #phone-table th:first-child { text-align: left; }
+  #phone-table select { padding: 3px 6px; }
+  #phone-table tr.all td { font-weight: 600; }
+  #watch-qr { background: #fff; border-radius: 8px; padding: 4px; width: 132px;
+              flex: none; }
+  #watch-qr img { display: block; width: 100%; height: auto; }
+  #watch-url { font: 13px ui-monospace, monospace; color: var(--ink);
+               word-break: break-all; }
   #big .close { position: absolute; top: 12px; right: 16px; background: #fff;
                 color: #111; border-color: #bbb; }
   /* Match timer card + big-screen clock overlay. */
@@ -262,11 +272,36 @@
     </table></div>
     <p id="topic"></p>
   </section>
+  <section id="phone-card">
+    <div class="row" style="justify-content: space-between">
+      <h2>Phone view</h2>
+      <label class="inline">Phones show
+        <select id="phone-mode" aria-label="What the phones show">
+          <option value="map">Drawn map</option>
+          <option value="video">Live video</option>
+        </select></label>
+    </div>
+    <p>After signing up, each team's phone shows the arena live. Pick what it
+      labels: the first row is for everyone, and a team (or the spectators)
+      can be set on or off apart from it; Same follows the first row. Phones
+      change at once.</p>
+    <div class="wide"><table id="phone-table"></table></div>
+    <div class="row" style="align-items: flex-start; flex-wrap: nowrap">
+      <div id="watch-qr"><img alt="QR code for spectators"></div>
+      <div style="display: grid; gap: 8px; min-width: 0">
+        <strong>Spectators</strong>
+        <p>Anyone can watch with this code: no sign-up and no team.</p>
+        <div id="watch-url"></div>
+        <div class="row"><button id="show-watch">Show spectator QR code</button></div>
+      </div>
+    </div>
+    <p id="phone-note"></p>
+  </section>
   </div>
 </main>
 <div id="big" class="hidden" role="dialog" aria-label="Sign-up QR code">
   <button class="close" id="big-close">Close (Esc)</button>
-  <h1>Scan to sign up your team</h1>
+  <h1 id="big-title">Scan to sign up your team</h1>
   <img alt="QR code for the sign-up page">
   <div class="u"></div>
   <div class="names"></div>
@@ -574,6 +609,7 @@ function paint(state) {
   paintCalc(state);
   paintTimer(state);
   paintBig(state);
+  paintPhone(state);
   $("hide").textContent = hidePicks ? "Show picks" : "Hide picks";
   $("hide").setAttribute("aria-pressed", String(hidePicks));
   $("count").textContent = `Teams (${state.teams.length})`;
@@ -643,14 +679,96 @@ function paint(state) {
   $("topic").textContent = `Published on ${state.topic} for ROS nodes.`;
 }
 
+// Which code the full-screen QR shows: the teams' sign-up or the
+// spectators' live view.
+let bigWatch = false;
+
 function paintBig(state) {
   const big = $("big");
   const img = big.querySelector("img");
-  const src = `/api/teams/qr.svg?u=${encodeURIComponent(state.url)}`;
+  const url = bigWatch ? state.watch_url : state.url;
+  const src = `/api/teams/${bigWatch ? "watch-qr" : "qr"}.svg?u=${encodeURIComponent(url)}`;
   if (img.getAttribute("src") !== src) img.setAttribute("src", src);
-  big.querySelector(".u").textContent = state.url;
-  big.querySelector(".names").textContent = state.teams.length
+  $("big-title").textContent = bigWatch ? "Scan to watch the arena"
+    : "Scan to sign up your team";
+  big.querySelector(".u").textContent = url;
+  big.querySelector(".names").textContent = !bigWatch && state.teams.length
     ? `Signed up: ${state.teams.map((t) => t.name).join(", ")}` : "";
+}
+
+const PHONE_LABELS = { tokens: "Tokens", own: "Own robot",
+                       others: "Other robots", scores: "Scores" };
+
+// A team's (or the spectators') switch: everyone's, or on or off.
+function overrideSelect(key, label, given, everyone) {
+  const select = document.createElement("select");
+  select.setAttribute("aria-label", `${PHONE_LABELS[label]} for ${key === "spectator" ? "spectators" : "this team"}`);
+  for (const [value, text] of [["", `Same (${everyone ? "on" : "off"})`],
+                               ["on", "On"], ["off", "Off"]]) {
+    const option = document.createElement("option");
+    option.value = value; option.textContent = text;
+    select.append(option);
+  }
+  select.value = given === undefined ? "" : given ? "on" : "off";
+  select.onchange = () => {
+    select.blur();
+    sendPhone({ team: key, show: {
+      [label]: select.value === "" ? null : select.value === "on" } });
+  };
+  return select;
+}
+
+function paintPhone(state) {
+  const phone = state.phone;
+  if (document.activeElement !== $("phone-mode")) $("phone-mode").value = phone.mode;
+  const watchSrc = `/api/teams/watch-qr.svg?u=${encodeURIComponent(state.watch_url)}`;
+  const img = $("watch-qr").firstElementChild;
+  if (img.getAttribute("src") !== watchSrc) img.setAttribute("src", watchSrc);
+  $("watch-url").textContent = state.watch_url;
+  // Rebuilding the table would close a menu being picked from.
+  if ($("phone-table").contains(document.activeElement)) return;
+  const head = document.createElement("tr");
+  head.append(cell("Who", "th"));
+  for (const label of phone.labels) head.append(cell(PHONE_LABELS[label], "th"));
+  const all = document.createElement("tr");
+  all.className = "all";
+  all.append(cell("Everyone"));
+  for (const label of phone.labels) {
+    const box = document.createElement("input");
+    box.type = "checkbox"; box.checked = phone.show[label];
+    box.setAttribute("aria-label", `${PHONE_LABELS[label]} for everyone`);
+    box.onchange = () => { box.blur(); sendPhone({ show: { [label]: box.checked } }); };
+    const td = cell("");
+    td.append(box);
+    all.append(td);
+  }
+  const rows = [["spectator", "Spectators"],
+                ...state.teams.map((team) => [team.id, team.name])].map(([key, name]) => {
+    const tr = document.createElement("tr");
+    tr.append(cell(name));
+    const mine = phone.overrides[key] || {};
+    for (const label of phone.labels) {
+      const td = cell("");
+      if (key === "spectator" && label === "own") td.textContent = "–";
+      else td.append(overrideSelect(key, label, mine[label], phone.show[label]));
+      tr.append(td);
+    }
+    return tr;
+  });
+  $("phone-table").replaceChildren(head, all, ...rows);
+  $("phone-mode").title = phone.video ? ""
+    : "Live video needs the Scoring tab's camera";
+}
+
+async function sendPhone(body) {
+  try {
+    paint(await call("/api/teams/phone", body));
+    $("phone-note").textContent = "";
+    $("phone-note").className = "";
+  } catch (error) {
+    $("phone-note").textContent = error.message;
+    $("phone-note").className = "bad";
+  }
 }
 
 function showBig(on) {
@@ -788,7 +906,20 @@ $("hide").addEventListener("click", () => {
   try { localStorage.setItem("teams.hide", hidePicks ? "1" : "0"); } catch (e) {}
   if (last) paint(last);
 });
-$("show-qr").addEventListener("click", () => showBig(true));
+$("show-qr").addEventListener("click", () => {
+  bigWatch = false;
+  if (last) paintBig(last);
+  showBig(true);
+});
+$("show-watch").addEventListener("click", () => {
+  bigWatch = true;
+  if (last) paintBig(last);
+  showBig(true);
+});
+$("phone-mode").addEventListener("change", () => {
+  sendPhone({ mode: $("phone-mode").value });
+  $("phone-mode").blur();
+});
 $("big").addEventListener("click", () => showBig(false));
 $("show-timer").addEventListener("click", () => { armAudio(); showBigTimer(true); });
 $("big-timer-close").addEventListener("click", () => showBigTimer(false));
