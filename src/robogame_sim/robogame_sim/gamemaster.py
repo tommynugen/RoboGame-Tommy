@@ -95,6 +95,7 @@ from robogame_sim import (app_log, app_window, arena_editor, perception,
                           vision as vision_tab)
 from robogame_sim.chase_runs import ChaseRunner
 from robogame_sim.ble_bridge import BridgeRunner
+from robogame_sim import robot_calibrate
 from robogame_sim.robot_connect import RobotConnector
 from robogame_sim.robot_lab import RobotLab
 from robogame_sim.sim_server import MatchTab, PAGE as MATCH_PAGE
@@ -191,6 +192,9 @@ def handler(console=None, sim=None, book=None, bridge=None, vision=None,
         connector = RobotConnector(
             bridge=bridge, console=console, vision=vision,
             tags=tags, book=book)
+        connector.register_calibrator(
+            robot_calibrate.make_live_calibrator(
+                connector, console=console, vision=vision, tags=tags))
     if connector is not None and vision.drive is None:
         vision.drive = connector.drive
     if console is not None:
@@ -714,6 +718,9 @@ def main(args=None):
     nodes = perception.Perception(book=book)
     connector = RobotConnector(
         bridge=bridge, console=console, vision=vision, tags=tags, book=book)
+    connector.register_calibrator(
+        robot_calibrate.make_live_calibrator(
+            connector, console=console, vision=vision, tags=tags))
     if console is not None:
         console.bridge = bridge
         console.connector = connector

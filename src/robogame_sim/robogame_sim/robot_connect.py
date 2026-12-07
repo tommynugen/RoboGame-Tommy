@@ -29,6 +29,7 @@ Routes, served by gamemaster.py:
 - POST /api/connect/check: run prerequisite checks only (no bridge start).
 - POST /api/connect/rename {"robot": N, "name": "..."}: rename a robot.
 - POST /api/connect/wiggle {"robot": N}: manually queue a wiggle check.
+- POST /api/connect/calibrate {"robot": N}: run or re-run auto-calibration.
 """
 
 import importlib.util
@@ -834,8 +835,10 @@ class RobotConnector:
         self.skip_wiggle = False
         self.reconnect_count = 0
         self.wiggling = None  # int robot_id currently wiggling, or None
+        self.calibrating = None  # int robot_id currently calibrating, or None
         self.wiggle_status = {}  # int robot_id -> pending|wiggling|linked|kept|unseen|no_camera|skipped
         self.calibration_status = {}  # int robot_id -> pending|running|done|failed
+        self.calibration_error = {}  # int robot_id -> str last error
         self._connected_before = set()
         self._lost_since = {}  # int robot_id -> monotonic time
         self._last_env = None
@@ -845,6 +848,7 @@ class RobotConnector:
         self._watchdog_thread = None
         self._wiggle_queue = queue.Queue()
         self._wiggle_queued = set()
+        self._calibrate_queued = set()
         self._wiggle_thread = threading.Thread(
             target=self._wiggle_worker, daemon=True
         )
@@ -937,12 +941,14 @@ class RobotConnector:
             self.auto_reconnect = False
             self._stop_event.set()
             self._wiggle_queued.clear()
+            self._calibrate_queued.clear()
             while True:
                 try:
                     self._wiggle_queue.get_nowait()
                 except queue.Empty:
                     break
             self.wiggling = None
+            self.calibrating = None
             if self.phase != "blocked":
                 self.phase = "idle"
         self.bridge.stop()
@@ -958,6 +964,34 @@ class RobotConnector:
         if self.bridge.robots().get(rid) != "connected":
             raise ValueError(f"robot {rid} is not connected")
         self._enqueue_wiggle(rid)
+        return self.status()
+
+    def calibration_of(self, robot_id):
+        """Saved calibration dict for robot_id, or None."""
+        record = self.store.get(int(robot_id))
+        if not record or not record.get("calibrated"):
+            return None
+        return record.get("calibration")
+
+    def request_calibrate(self, robot_id):
+        """Queues a (re-)calibration test drive for robot_id."""
+        rid = int(robot_id)
+        if self._calibrator is None:
+            raise ValueError("auto-calibrator is not configured")
+        connected = self.bridge.robots().get(rid) == "connected"
+        has_pose = self._camera_can_place(rid)
+        if not connected and not has_pose:
+            raise ValueError(
+                f"robot {rid} must be connected or seen by the camera to calibrate"
+            )
+        with self.lock:
+            self._stop_event.clear()
+            if rid in self._calibrate_queued or self.calibrating == rid:
+                return self.status()
+            self._calibrate_queued.add(rid)
+            self.calibration_status[rid] = "running"
+            self.calibration_error.pop(rid, None)
+        self._wiggle_queue.put(("calibrate", rid))
         return self.status()
 
     # -- connect flow & watchdog ---------------------------------------------
@@ -1242,11 +1276,24 @@ class RobotConnector:
                 return
             self._wiggle_queued.add(robot_id)
             self.wiggle_status[robot_id] = "pending"
-        self._wiggle_queue.put(robot_id)
+        self._wiggle_queue.put(("wiggle", robot_id))
 
     def _wiggle_worker(self):
         while True:
-            robot_id = self._wiggle_queue.get()
+            item = self._wiggle_queue.get()
+            if isinstance(item, tuple):
+                kind, robot_id = item
+            else:
+                kind, robot_id = "wiggle", item
+
+            if kind == "calibrate":
+                with self.lock:
+                    self._calibrate_queued.discard(robot_id)
+                    if self._stop_event.is_set():
+                        continue
+                self._maybe_calibrate(robot_id, force=True)
+                continue
+
             with self.lock:
                 self._wiggle_queued.discard(robot_id)
                 if self._stop_event.is_set():
@@ -1341,9 +1388,9 @@ class RobotConnector:
             self.wiggle_status[robot_id] = "linked"
         self._maybe_calibrate(robot_id)
 
-    def _maybe_calibrate(self, robot_id):
+    def _maybe_calibrate(self, robot_id, force=False):
         record = self.store.get(robot_id)
-        if record and record.get("calibrated"):
+        if not force and record and record.get("calibrated"):
             with self.lock:
                 self.calibration_status[robot_id] = "done"
             return
@@ -1351,27 +1398,55 @@ class RobotConnector:
             with self.lock:
                 self.calibration_status[robot_id] = "pending"
             return
+        prev_phase = None
         with self.lock:
+            self.calibrating = robot_id
             self.calibration_status[robot_id] = "running"
+            self.calibration_error.pop(robot_id, None)
+            if self.phase in ("ready", "wiggling"):
+                prev_phase = self.phase
+                self.phase = "calibrating"
         try:
+            self._log(f"Running calibration test drive for robot {robot_id}...")
             result = self._calibrator(robot_id, dict(record or {"id": robot_id}))
             if result:
+                data = result if isinstance(result, dict) else {}
                 self.store.set_calibration(
                     robot_id,
-                    result if isinstance(result, dict) else {},
+                    data,
                     calibrated=True,
                 )
                 with self.lock:
                     self.calibration_status[robot_id] = "done"
+                    self.calibration_error.pop(robot_id, None)
+                if self.console is not None and hasattr(self.console, "apply_calibration"):
+                    try:
+                        if hasattr(self.console, "call"):
+                            self.console.call(
+                                self.console.apply_calibration, robot_id, data
+                            )
+                        else:
+                            self.console.apply_calibration(robot_id, data)
+                    except Exception:
+                        pass
                 self._log(f"Auto-calibrated robot {robot_id}.")
             else:
                 with self.lock:
-                    self.calibration_status[robot_id] = "pending"
+                    self.calibration_status[robot_id] = (
+                        "done" if (record and record.get("calibrated")) else "pending"
+                    )
         except Exception as error:
             with self.lock:
                 self.calibration_status[robot_id] = "failed"
+                self.calibration_error[robot_id] = str(error)
             self._log(f"Auto-calibration for robot {robot_id} failed: {error}",
                       "warn")
+        finally:
+            with self.lock:
+                if self.calibrating == robot_id:
+                    self.calibrating = None
+                if self.phase == "calibrating":
+                    self.phase = prev_phase or "ready"
 
     # -- status & HTTP routes ------------------------------------------------
 
@@ -1384,13 +1459,18 @@ class RobotConnector:
             "address": None,
             "camera_link": None,
             "calibrated": False,
+            "calibration": None,
         }
         with self.lock:
             wiggle = self.wiggle_status.get(rid)
-            cal = (
-                "done" if saved.get("calibrated")
-                else self.calibration_status.get(rid, "pending")
-            )
+            live_cal = self.calibration_status.get(rid)
+            if live_cal in ("running", "failed"):
+                cal = live_cal
+            elif saved.get("calibrated"):
+                cal = "done"
+            else:
+                cal = live_cal or "pending"
+            cal_err = self.calibration_error.get(rid)
         return {
             "name": saved["name"],
             "address": saved.get("address"),
@@ -1398,6 +1478,8 @@ class RobotConnector:
             "wiggle": wiggle,
             "calibrated": bool(saved.get("calibrated", False)),
             "calibration": cal,
+            "calibration_data": saved.get("calibration"),
+            "calibration_error": cal_err,
         }
 
     def status(self):
@@ -1418,7 +1500,15 @@ class RobotConnector:
                     "address": None,
                     "camera_link": None,
                     "calibrated": False,
+                    "calibration": None,
                 })
+                live_cal = self.calibration_status.get(rid)
+                if live_cal in ("running", "failed"):
+                    cal = live_cal
+                elif entry.get("calibrated"):
+                    cal = "done"
+                else:
+                    cal = live_cal or "pending"
                 robots[str(rid)] = {
                     "id": rid,
                     "name": entry["name"],
@@ -1427,21 +1517,22 @@ class RobotConnector:
                     "camera_link": entry.get("camera_link"),
                     "wiggle": self.wiggle_status.get(rid),
                     "calibrated": bool(entry.get("calibrated", False)),
-                    "calibration": (
-                        "done" if entry.get("calibrated")
-                        else self.calibration_status.get(rid, "pending")
-                    ),
+                    "calibration": cal,
+                    "calibration_data": entry.get("calibration"),
+                    "calibration_error": self.calibration_error.get(rid),
                 }
             return {
                 "phase": self.phase,
                 "running": self.bridge.running() or self.phase in (
-                    "checking", "syncing", "starting", "connecting", "wiggling"
+                    "checking", "syncing", "starting", "connecting",
+                    "wiggling", "calibrating",
                 ),
                 "auto_reconnect": self.auto_reconnect,
                 "checks": list(self.checks),
                 "error": self.error,
                 "next_step": self.next_step,
                 "wiggling": self.wiggling,
+                "calibrating": self.calibrating,
                 "reconnect_count": self.reconnect_count,
                 "bridge": bstatus,
                 "robots": robots,
@@ -1475,6 +1566,11 @@ class RobotConnector:
                 if "robot" not in body:
                     raise ValueError("robot number is required")
                 return 200, self.request_wiggle(body["robot"])
+            if path == "/api/connect/calibrate":
+                body = read_body() or {}
+                if "robot" not in body:
+                    raise ValueError("robot number is required")
+                return 200, self.request_calibrate(body["robot"])
         except (ValueError, TypeError) as error:
             return 400, {"error": str(error)}
         return None

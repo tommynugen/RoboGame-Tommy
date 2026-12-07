@@ -11,7 +11,7 @@ the chase does, and both stow the arm first.
 
 import math
 
-from robogame_sim.chase import STOW_ARM, STOWED, Chaser
+from robogame_sim.chase import STOW_ARM, STOWED, Chaser, clamp
 
 COMMAND = "command"
 CHASE = "chase"
@@ -45,10 +45,11 @@ class Autopilot:
     robots it can see; it answers with a twist and, while it stows the arm,
     an arm command."""
 
-    def __init__(self, robot_id, terrain=None, **chaser_options):
+    def __init__(self, robot_id, terrain=None, drift_trim=0.0, **chaser_options):
         self.robot_id = robot_id
         self.terrain = terrain
-        self.chaser_options = chaser_options
+        self.chaser_options = dict(chaser_options)
+        self.drift_trim = float(drift_trim)
         self.mode = COMMAND
         # Commands still to do, the one being done first.
         self.queue = []
@@ -63,6 +64,18 @@ class Autopilot:
         self.path = None
 
     # -- what to do --------------------------------------------------------
+
+    def set_calibration(self, chaser_options=None, drift_trim=None):
+        """Takes the driving values a calibration test drive found (Chaser
+        options and the drift trim, rad/s per m/s), at once if driving."""
+        if chaser_options:
+            self.chaser_options.update(chaser_options)
+            if self.chaser is not None:
+                for key, value in chaser_options.items():
+                    if hasattr(self.chaser, key):
+                        setattr(self.chaser, key, value)
+        if drift_trim is not None:
+            self.drift_trim = float(drift_trim)
 
     def set_terrain(self, terrain):
         self.terrain = terrain
@@ -173,6 +186,11 @@ class Autopilot:
             name = f"robot {goal['robot']}"
 
         linear, angular = chaser.update(now, x, y, yaw)
+        # Calibration's drift trim (rad/s per m/s) undoes a robot's pull to
+        # one side when driving straight.
+        if self.drift_trim and abs(linear) > 0.01:
+            angular = clamp(angular + self.drift_trim * linear,
+                            -chaser.max_angular, chaser.max_angular)
         self.path = ([tuple(map(float, p)) for p in chaser.path]
                      if chaser.path is not None else [(x, y), (gx, gy)])
         status = chaser.status.replace("the target", name)

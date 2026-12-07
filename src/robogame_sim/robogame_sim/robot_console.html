@@ -873,6 +873,7 @@ function robotLabel(r) {
 
 function robotSummary(robot) {
   if (robot.wiggle === "wiggling") return "wiggling for camera…";
+  if (robot.calibration === "running") return "calibrating: test drive…";
   if (!robot.pose && robot.link) {
     return `${LINKS[robot.link] || robot.link}, no position` +
       (robot.tag == null ? " (camera not linked yet)" : ` (tag ${robot.tag})`);
@@ -883,6 +884,22 @@ function robotSummary(robot) {
   const pad = state.controllers &&
     state.controllers.find(c => c.address === robot.controller);
   return pad ? `driven by ${pad.name || pad.address}` : "driven by hand";
+}
+
+function calibrationText(robot) {
+  // What the last test drive measured, in the robot's own units.
+  const cal = robot.calibration_data;
+  const m = cal && cal.measured;
+  let text = robot.calibration === "running" ? "Calibrating: test drive…" :
+    m ? `Calibrated: top ${m.top_speed.toFixed(2)} m/s, ` +
+        `turn ${m.turn_rate.toFixed(1)} rad/s, ` +
+        `drift ${m.drift >= 0 ? "+" : ""}${m.drift.toFixed(2)} rad/s, ` +
+        `delay ${m.command_delay.toFixed(2)} s` :
+    robot.calibrated ? "Calibrated" : "Not calibrated yet";
+  if (robot.calibration === "failed" && robot.calibration_error) {
+    text += `  (last try failed: ${robot.calibration_error})`;
+  }
+  return text;
 }
 
 function renderRobots() {
@@ -1014,6 +1031,8 @@ function renderDetail() {
   const others = state.robots.filter(r => r.id !== robot.id).map(r => r.id);
   const signature = JSON.stringify([robot.id, robot.name, robot.link,
     robot.wiggle, robot.calibrated, robot.camera_link, robot.autonomous,
+    robot.calibration, robot.calibration_error,
+    robot.calibration_data && robot.calibration_data.calibrated_at,
     pilot && pilot.mode, pilot && pilot.chase_target, others,
     robot.drivers, robot.controller, state.manager, state.real, !robot.pose]);
   if (built.detail !== signature) {
@@ -1060,6 +1079,14 @@ function buildDetail(robot) {
         disabled: robot.wiggle === "wiggling",
         onclick: () => send("/api/connect/wiggle", { robot: robot.id }),
       }, robot.wiggle === "wiggling" ? "Wiggling…" : "Wiggle") : null,
+      state.connect && (robot.link === "connected" || robot.pose) ? h("button", {
+        title: "Drive a short test (straight runs, spins, turns) under the " +
+          "overhead camera and set this robot's driving values from it. " +
+          "Needs about 40 cm of clear floor round the robot.",
+        disabled: robot.calibration === "running",
+        onclick: () => send("/api/connect/calibrate", { robot: robot.id }),
+      }, robot.calibration === "running" ? "Calibrating…" :
+         robot.calibrated ? "Re-calibrate" : "Calibrate") : null,
       state.manager && !state.real ? h("button", {
         class: "danger", style: state.connect ? "" : "margin-left:auto",
         title: "Take this robot out of the world",
@@ -1071,6 +1098,7 @@ function buildDetail(robot) {
         },
       }, "Remove") : null),
     h("div", { class: "pose", id: "pose" }),
+    state.connect ? h("div", { class: "pose" }, calibrationText(robot)) : null,
     h("div", { class: "switch", role: "group", "aria-label": "Driven by" },
       h("button", { "aria-pressed": String(!robot.autonomous),
                     onclick: () => changeRobot(robot.id,
