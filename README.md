@@ -516,7 +516,11 @@ start it again and reloads by itself once the app is back. It is POST
 `/api/quit`.
 
 Update, left of Quit, gets the newest version after an OK: `git pull
---ff-only` in the checkout, then `colcon build --symlink-install` when
+--ff-only` in the checkout (`scripts/gamemaster_update.sh`; local edits
+are put aside with `git stash push -u` first and put back with `git stash
+pop`. If one clashes with the new version, the new file is kept, the stash
+`gamemaster-update` stays, and the output names the files; if the pull
+cannot fast-forward, the edits are put back and the update fails), then `colcon build --symlink-install` when
 colcon is there (the Upkeep tab's update job, so the Upkeep tab shows its
 output). If that brought a new commit, the app stops as Quit does and
 starts again in the same process (`exec`, with the same options) on the
@@ -2424,3 +2428,8 @@ Run headless on 2026-10-16:
   a real robot and change `robot_sdf.py`.
 - `wheel_top_speed` is a guess. Time a real robot across the arena at full
   speed.
+
+Checked 2026-12-06: the Update button over local edits. Tests with real
+git in a temp repo (a dirty tracked file and an untracked one survive the
+update; a clashing edit keeps the new file, leaves the stash and names the
+file; a pull that cannot fast-forward fails and gives the edits back).
