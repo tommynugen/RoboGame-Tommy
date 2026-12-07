@@ -1,7 +1,10 @@
 """The Upkeep tab's jobs, run on a stand-in checkout."""
 
 import json
+import os
+import shutil
 import stat
+import subprocess
 import threading
 import time
 import urllib.error
@@ -113,6 +116,10 @@ def test_app_routes(runner):
 
 # The Update button: upkeep's update job and gamemaster.Updater.
 
+UPDATE_SCRIPT = os.path.join(upkeep.find_root(), "scripts",
+                             "gamemaster_update.sh")
+
+
 def tool(path, script):
     path.write_text("#!/bin/sh\n" + script)
     path.chmod(path.stat().st_mode | stat.S_IEXEC)
@@ -124,6 +131,7 @@ def checkout(tmp_path):
     """A stand-in checkout whose git pull moves HEAD from one to two."""
     (tmp_path / "scripts").mkdir()
     (tmp_path / "scripts" / "export_onshape_arena.py").write_text("")
+    shutil.copy(UPDATE_SCRIPT, tmp_path / "scripts")
     (tmp_path / ".git").mkdir()
     (tmp_path / "head").write_text("one\n")
     git = tool(tmp_path / "git", 'case "$1" in\n'
@@ -149,17 +157,21 @@ def test_update_job_pulls_then_builds(checkout):
     root, jobs = checkout
     assert jobs.head() == "one"
     status = jobs.start("update")
-    assert "pull --ff-only" in status["command"]
-    assert "build --symlink-install" in status["command"]
+    assert "gamemaster_update.sh" in status["command"]
     tail = wait(jobs)["tail"]
+    assert "pulled pull --ff-only" in tail
     assert tail.index("pulled pull --ff-only") < tail.index("built build")
+
+
+def upkeep_args(jobs):
+    return jobs.command_for("update")
 
 
 def test_update_without_colcon_only_pulls(checkout):
     root, jobs = checkout
     jobs.colcon = str(root / "no-colcon")
-    assert "build" not in jobs.start("update")["command"]
-    wait(jobs)
+    assert len(upkeep_args(jobs)) == 3
+    assert "built" not in wait(jobs)["tail"]
 
 
 def test_update_needs_a_git_checkout(checkout):
@@ -379,3 +391,75 @@ def test_kept_window_is_waited_for_by_pid():
     window.terminate()
     assert window.wait() != 0
     window.terminate()  # gone already: no error
+
+
+# The update job over local edits, with real git: an upstream repo, a clone
+# one commit behind.
+
+def git(folder, *args):
+    return subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
+        cwd=folder, capture_output=True, text=True, check=True).stdout
+
+
+@pytest.fixture
+def clone(tmp_path):
+    upstream, work = tmp_path / "upstream", tmp_path / "work"
+    upstream.mkdir()
+    git(upstream, "init", "-q", "-b", "main")
+    (upstream / "scripts").mkdir()
+    (upstream / "scripts" / "export_onshape_arena.py").write_text("")
+    shutil.copy(UPDATE_SCRIPT, upstream / "scripts")
+    (upstream / "notes.md").write_text("one\ntwo\nthree\n")
+    (upstream / "other.md").write_text("a\n")
+    git(upstream, "add", ".")
+    git(upstream, "commit", "-qm", "first")
+    git(tmp_path, "clone", "-q", str(upstream), str(work))
+    jobs = upkeep.UpkeepRunner(root=str(work), colcon=str(tmp_path / "none"))
+    jobs.log = str(tmp_path / "upkeep.log")
+    yield upstream, work, jobs
+    jobs.stop()
+
+
+def test_update_keeps_local_edits(clone):
+    upstream, work, jobs = clone
+    (upstream / "other.md").write_text("a\nb\n")
+    git(upstream, "commit", "-qam", "second")
+    (work / "notes.md").write_text("one\ntwo\nthree\nmine\n")
+    (work / "scratch.txt").write_text("untracked\n")
+    jobs.start("update")
+    status = wait(jobs)
+    assert status["exit"] == 0, status["tail"]
+    assert (work / "other.md").read_text() == "a\nb\n"
+    assert (work / "notes.md").read_text().endswith("mine\n")
+    assert (work / "scratch.txt").exists()
+    assert git(work, "stash", "list") == ""
+
+
+def test_update_clash_keeps_upstream_and_the_stash(clone):
+    upstream, work, jobs = clone
+    (upstream / "notes.md").write_text("one\nTWO\nthree\n")
+    git(upstream, "commit", "-qam", "second")
+    (work / "notes.md").write_text("one\n2\nthree\n")
+    (work / "scratch.txt").write_text("untracked\n")
+    jobs.start("update")
+    status = wait(jobs)
+    assert status["exit"] == 0, status["tail"]
+    assert (work / "notes.md").read_text() == "one\nTWO\nthree\n"
+    assert "notes.md" in status["tail"]
+    assert "gamemaster-update" in status["tail"]
+    assert "gamemaster-update" in git(work, "stash", "list")
+    assert git(work, "diff", "--name-only", "--diff-filter=U") == ""
+
+
+def test_update_pull_failure_is_clear_and_restores_edits(clone):
+    upstream, work, jobs = clone
+    (upstream / "other.md").write_text("upstream\n")
+    git(upstream, "commit", "-qam", "second")
+    (work / "other.md").write_text("local commit\n")
+    git(work, "commit", "-qam", "local")  # diverged: no fast-forward
+    (work / "notes.md").write_text("edited\n")
+    jobs.start("update")
+    status = wait(jobs)
+    assert status["exit"] == 1 and "UPDATE FAILED" in status["tail"]
+    assert (work / "notes.md").read_text() == "edited\n"

@@ -10,9 +10,11 @@ robogame_upkeep.log in the temp folder (the Logs tab's Upkeep source):
   path).
 - build: colcon build --symlink-install in the workspace, which both
   of the others need after them.
-- update: git pull --ff-only, then the build (when there is colcon), for
-  the shell's Update button, which starts the app again after it
-  (gamemaster.Updater). Only a git checkout can update itself this way.
+- update: gamemaster_update.sh does stash push -u, pull --ff-only, stash pop
+  (local edits survive; a clash keeps the new file and the stash), then the
+  build (when there is colcon), for the shell's Update button, which
+  starts the app again after it (gamemaster.Updater). Only a git checkout
+  can update itself this way.
 
 The jobs run from the checkout this file is in, found by walking up from
 it (the build's symlinks lead back there). An installed copy without one
@@ -31,7 +33,6 @@ Routes, served by gamemaster.py:
 """
 
 import os
-import shlex
 import shutil
 import signal
 import subprocess
@@ -142,11 +143,11 @@ class UpkeepRunner:
                                  "again")
             if shutil.which(self.git) is None:
                 raise ValueError(f"no {self.git} on the PATH")
-            steps = [f"{shlex.quote(self.git)} pull --ff-only"]
+            command = ["sh", os.path.join(scripts, "gamemaster_update.sh"),
+                       self.git]
             if shutil.which(self.colcon) is not None:
-                steps.append(f"{shlex.quote(self.colcon)} build "
-                             "--symlink-install")
-            return ["sh", "-c", " && ".join(steps)]
+                command.append(self.colcon)
+            return command
         raise ValueError(f"no upkeep job {job!r}")
 
     def head(self):
