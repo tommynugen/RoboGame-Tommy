@@ -50,7 +50,7 @@ import time
 from html import escape
 
 from robogame_sim import teams as teams_tab, token_count
-from robogame_sim import vision as vision_tab
+from robogame_sim import vision as vision_tab, vision_outline
 
 try:
     import cv2
@@ -117,6 +117,9 @@ DEFAULTS = {
     # of its width and height, or None for the corner tags (or the whole
     # picture when they are not seen).
     "corners": None,
+    # Outlines placed with the Vision tab's hover-and-click tool (floor of
+    # any shape, zones, bases, tokens, robots), in [u, v] picture shares.
+    "outlines": [],
     "min_area": token_count.DEFAULTS["min_area"],
     "max_area": token_count.DEFAULTS["max_area"],
     # Counts are each zone and colour's median over this many frames.
@@ -292,6 +295,8 @@ def clean_config(asked, config):
             out[key] = zones
         elif key == "corners":
             out[key] = check_corners(value)
+        elif key == "outlines":
+            out[key] = vision_outline.clean_outlines(value)
         elif key in ("min_area", "max_area"):
             out[key] = number(value, key, 0.1, 1000)
         elif key == "smooth_frames":
@@ -593,6 +598,7 @@ class Scoring:
         teams.rules = lambda: self.config
         teams.points = team_points
         vision.on_tokens = self.absorb
+        vision.on_outlines = self.absorb_outlines
         self.apply()
         if teams.match_duration != self.config["match_seconds"]:
             try:
@@ -610,8 +616,19 @@ class Scoring:
         """Hands the settings to the camera's token counter."""
         self.vision.tokens = token_config(self.config)
         self.vision.hand_corners = self.config["corners"]
+        outlines = self.config.get("outlines") or []
+        if not outlines and self.config["corners"]:
+            outlines = [vision_outline.corners_to_floor_outline(
+                self.config["corners"])]
+        self.vision.outlines = copy.deepcopy(outlines)
         self.vision.smoother = token_count.Smoother(
             self.config["smooth_frames"])
+
+    def absorb_outlines(self, outlines, floor_corners):
+        """Saves outlines from the Vision tab into match.json and syncs
+        corners when a floor outline is present."""
+        self.change({"outlines": outlines, "corners": floor_corners},
+                    "outlines")
 
     def save(self):
         if not self.path:
@@ -692,14 +709,25 @@ class Scoring:
         They win over the corner tags until Reset to tags."""
         points = body.get("points")
         shares = None if points is None else self.frame_shares(points)
-        self.change({"corners": shares}, "corners")
+        # The Vision tab's floor outline follows the corners dragged here.
+        with self.lock:
+            outlines = [o for o in self.config.get("outlines", [])
+                        if o.get("kind") != "floor"]
+            if shares is not None:
+                outlines.insert(
+                    0, vision_outline.corners_to_floor_outline(shares))
+            self.change({"corners": shares, "outlines": outlines},
+                        "corners")
 
     def reset_to_tags(self):
         """Forgets what was placed by hand that tags can place: the
         arena's corners and the zones dragged off their tags."""
         with self.lock:
             zones = [dict(z, hand=False) for z in self.config["zones"]]
-            self.change({"corners": None, "zones": zones})
+            outlines = [o for o in self.config.get("outlines", [])
+                        if o.get("kind") != "floor"]
+            self.change({"corners": None, "zones": zones,
+                         "outlines": outlines})
         self.say("Reset to tags: corners and tagged zones follow their "
                  "tags again")
 

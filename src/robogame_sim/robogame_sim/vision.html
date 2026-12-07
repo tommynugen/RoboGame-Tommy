@@ -45,6 +45,10 @@
     background: var(--accent); color: var(--accent-ink);
     border-color: var(--accent); font-weight: 600;
   }
+  button[aria-pressed="true"] {
+    background: var(--accent); color: var(--accent-ink);
+    border-color: var(--accent); font-weight: 600;
+  }
   main {
     display: grid; grid-template-columns: minmax(0, 1fr) 340px;
     gap: 20px; padding: 20px; max-width: 1500px; margin: 0 auto;
@@ -56,14 +60,77 @@
   }
   h2 { font-size: 14px; margin: 0 0 10px; }
   .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .tool-bar {
+    display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+    margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line);
+  }
+  .tool-bar .sep {
+    width: 1px; height: 22px; background: var(--line); margin: 0 2px;
+  }
+  .tool-bar .label {
+    font-size: 12px; color: var(--muted); font-weight: 600;
+  }
+  #outline-note {
+    font-size: 12px; color: var(--muted); margin: 6px 0 0; min-height: 18px;
+  }
+  #outline-note.bad { color: var(--bad); }
+  #outline-edit {
+    display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+    margin-top: 10px; padding: 8px 10px; background: var(--bg);
+    border: 1px solid var(--line); border-radius: 8px; font-size: 13px;
+  }
+  #outline-edit[hidden] { display: none; }
+  #outline-edit input[type=text] { width: 140px; padding: 4px 8px; }
   #source { max-width: 280px; }
   #source-url { width: 220px; }
   #feed {
     position: relative; background: var(--feed); border-radius: 8px;
-    aspect-ratio: 16 / 9; overflow: hidden; margin-top: 12px;
+    aspect-ratio: 16 / 9; overflow: hidden; margin-top: 10px;
     display: grid; place-items: center;
   }
-  #feed img { width: 100%; height: 100%; object-fit: contain; }
+  #feed img {
+    width: 100%; height: 100%; object-fit: contain;
+    user-select: none; -webkit-user-drag: none;
+  }
+  #overlay {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    touch-action: none;
+  }
+  #overlay.pick { cursor: crosshair; }
+  #overlay .ol-poly {
+    fill-opacity: .16; stroke-width: 2.5;
+    vector-effect: non-scaling-stroke; cursor: pointer;
+  }
+  #overlay .ol-poly.chosen {
+    fill-opacity: .24; stroke-width: 3.5;
+  }
+  #overlay .ol-preview {
+    fill: rgba(74, 163, 255, .18); stroke: #ffffff; stroke-width: 2;
+    stroke-dasharray: 6 4; vector-effect: non-scaling-stroke;
+    pointer-events: none;
+  }
+  #overlay .ol-handle {
+    fill: #ffffff; stroke-width: 2.5;
+    vector-effect: non-scaling-stroke; cursor: grab;
+  }
+  #overlay .ol-handle:active { cursor: grabbing; }
+  #overlay .ol-tag {
+    fill: #ffffff; font: 600 12px system-ui, sans-serif;
+    paint-order: stroke; stroke: rgba(0, 0, 0, .75); stroke-width: 3px;
+    pointer-events: none; text-anchor: middle; dominant-baseline: central;
+  }
+  .ol-list { list-style: none; padding: 0; margin: 8px 0 0; font-size: 13px; }
+  .ol-list li {
+    display: flex; gap: 6px; align-items: center; padding: 4px 6px;
+    border-bottom: 1px solid var(--line); border-radius: 6px; cursor: pointer;
+  }
+  .ol-list li:hover { background: var(--bg); }
+  .ol-list li.chosen { background: var(--bg); outline: 1px solid var(--accent); }
+  .ol-dot {
+    width: 10px; height: 10px; border-radius: 99px; flex: none;
+  }
+  .ol-list .ol-meta { color: var(--muted); font-size: 12px; }
+  .ol-list .ol-name { flex: 1; font-weight: 500; }
   #feed p { color: #9aa3b2; max-width: 460px; text-align: center; margin: 0;
             padding: 16px; }
   #status { color: var(--muted); font-size: 13px; margin-left: auto; }
@@ -122,18 +189,60 @@
            hidden>Save picture</a>
         <span id="status" role="status">Loading…</span>
       </div>
+      <div class="tool-bar" role="toolbar" aria-label="Outline tool">
+        <span class="label">Outline:</span>
+        <button type="button" data-tool="edit" aria-pressed="true"
+                title="Select an outline and drag its points">Edit</button>
+        <span class="sep" aria-hidden="true"></span>
+        <button type="button" data-tool="floor" aria-pressed="false"
+                title="Hover and click the arena floor (any shape)">Floor</button>
+        <button type="button" data-tool="zone" aria-pressed="false"
+                title="Hover and click a scoring zone">Zone</button>
+        <button type="button" data-tool="base" aria-pressed="false"
+                title="Hover and click a robot starting base">Base</button>
+        <button type="button" data-tool="token" aria-pressed="false"
+                title="Hover and click a token">Token</button>
+        <button type="button" data-tool="robot" aria-pressed="false"
+                title="Hover and click a robot">Robot</button>
+        <span class="sep" aria-hidden="true"></span>
+        <button type="button" id="snap-oval" disabled
+                title="Snap the selected outline to an oval">Snap oval</button>
+        <button type="button" id="snap-rect" disabled
+                title="Snap the selected outline to a rectangle">Snap rectangle</button>
+      </div>
+      <p id="outline-note" role="status">Pick Floor, Zone, Base, Token or Robot, then hover and click on the camera feed.</p>
       <div id="feed">
         <p id="feed-note">The camera is off.</p>
         <img id="picture" alt="Arena camera, with the tags found drawn on"
-             hidden>
+             draggable="false" hidden>
+        <svg id="overlay" aria-label="Hover-and-click outlines on the camera feed"
+             hidden></svg>
       </div>
-      <p class="hint">Start opens the camera here and publishes
-        <code>/arena/tags</code> as apriltag_node does. While apriltag_node
-        holds the camera instead, this tab shows its tags without a picture.
-        <code>test</code> draws a made-up arena to try the tab.</p>
+      <div id="outline-edit" hidden>
+        <label>Name <input type="text" id="ol-name" maxlength="32"></label>
+        <label id="ol-role-wrap" hidden>Role
+          <select id="ol-role">
+            <option value="team">Team</option>
+            <option value="cpu">CPU</option>
+          </select>
+        </label>
+        <span id="ol-shape" class="chip"></span>
+        <button type="button" id="ol-delete">Remove</button>
+      </div>
+      <p class="hint">Hover over any surface for an instant colour/edge outline,
+        click to refine (MobileSAM on CPU when installed, fast outline fallback
+        otherwise), drag any point to adjust, or tap Snap oval / Snap rectangle.
+        Double-click an edge to add a point; right-click or Shift-click a point
+        to remove it. Changes save to <code>match.json</code> at once.</p>
     </section>
   </div>
   <aside>
+    <section>
+      <h2>Outlines</h2>
+      <div class="chips" id="ol-chips"></div>
+      <div id="ol-tol"></div>
+      <div id="ol-list"><p class="empty">No outlines yet. Pick Floor, Zone, Base, Token or Robot and click the camera feed.</p></div>
+    </section>
     <section>
       <h2>Arena</h2>
       <div class="chips" id="chips"></div>
@@ -289,17 +398,19 @@ function showFeed() {
     streaming = false;
   }
   $("picture").hidden = !on;
+  $("overlay").hidden = !on;
   $("feed-note").hidden = on;
   $("snapshot").hidden = !on;
+  const canPlain = picked() === "test-notags" && state.can_test_plain;
   let note = "The camera is off. Pick a camera and press Start.";
-  if (!state.opencv) note = "OpenCV is not installed, so the camera cannot "
-    + "be opened here: sudo apt install python3-opencv. Tags from "
-    + "apriltag_node still show on the right.";
+  if (!state.opencv && !canPlain) note = "OpenCV is not installed, so the camera cannot "
+    + "be opened here: sudo apt install python3-opencv. Pick 'Test camera, no tags' "
+    + "to try outlining without OpenCV.";
   else if (state.tags_from === "topic") note = "apriltag_node holds the "
     + "camera: its tags show on the right. Stop it to see the picture here.";
   if (state.error) note = `The camera stopped: ${state.error}`;
   $("feed-note").textContent = note;
-  $("start").disabled = on || !state.opencv;
+  $("start").disabled = on || (!state.opencv && !canPlain);
   $("stop").disabled = !on;
 }
 
@@ -311,8 +422,10 @@ function chips() {
   }
   else list.push(["", "camera off"]);
   if (state.tags_from === "topic") list.push(["good", "apriltag_node"]);
-  list.push(state.arena_found ? ["good", "corners 1–4 found"]
-    : ["bad", "corners not all seen"]);
+  const hasFloor = (state.outlines || []).some((o) => o.kind === "floor");
+  if (hasFloor) list.push(["good", "floor outlined"]);
+  else list.push(state.arena_found ? ["good", "corners 1–4 found"]
+    : ["bad", "no floor outline or corner tags"]);
   list.push(state.ros ? ["good", "ROS /arena/tags"] : ["", "no ROS"]);
   $("chips").replaceChildren(...list.map(([kind, text]) => {
     const chip = document.createElement("span");
@@ -517,12 +630,479 @@ async function tokenCall(body) {
   }
 }
 
+// -- Hover-and-click outline tool ------------------------------------------
+const OL_SVG_NS = "http://www.w3.org/2000/svg";
+const OL_LABELS = {
+  floor: "Floor", zone: "Zone", base: "Base", token: "Token", robot: "Robot",
+};
+const OL_COLOURS = {
+  floor: "#4aa3ff", zone: "#36c5f0", base: "#f0a536",
+  token: "#e05a7a", robot: "#5cc28a",
+};
+const olTolControl = slider({
+  label: "Outline sensitivity", min: 6, max: 90, step: 2, value: 28,
+  title: "Colour tolerance for the instant hover outline",
+});
+$("ol-tol").append(olTolControl);
+
+let outlines = [];
+let olTool = "edit";       // "edit" | "floor" | "zone" | "base" | "token" | "robot"
+let olSelected = null;     // outline id
+let olPreview = null;      // [[u, v], ...] from hover
+let olDrag = null;         // { id, index }
+let olSaving = false;
+let olHoverBusy = false;
+let olHoverAt = 0;
+let olHoverQueued = null;
+let olListSign = "";
+
+function olSay(text, bad = false) {
+  $("outline-note").textContent = text;
+  $("outline-note").classList.toggle("bad", bad);
+}
+
+function getSelectedOutline() {
+  return outlines.find((o) => o.id === olSelected) || null;
+}
+
+function setTool(tool) {
+  olTool = tool;
+  olPreview = null;
+  for (const btn of document.querySelectorAll("[data-tool]")) {
+    btn.setAttribute("aria-pressed", String(btn.dataset.tool === tool));
+  }
+  $("overlay").classList.toggle("pick", tool !== "edit");
+  if (tool === "edit") {
+    olSay(olSelected
+      ? "Drag any point to adjust, or tap Snap oval / Snap rectangle."
+      : "Pick Floor, Zone, Base, Token or Robot, then hover and click on the camera feed.");
+  } else {
+    olSay(`Hover over a ${OL_LABELS[tool].toLowerCase()} on the feed and click to outline it.`);
+  }
+  paintOverlay();
+}
+
+// Computes the rendered image rectangle inside #overlay (object-fit: contain).
+function pictureRect() {
+  const svg = $("overlay");
+  const box = svg.getBoundingClientRect();
+  if (!box.width || !box.height) return null;
+  const img = $("picture");
+  const fw = (state && state.frame && state.frame[0]) || img.naturalWidth || box.width;
+  const fh = (state && state.frame && state.frame[1]) || img.naturalHeight || box.height;
+  const scale = Math.min(box.width / fw, box.height / fh);
+  const w = fw * scale, h = fh * scale;
+  return { left: (box.width - w) / 2, top: (box.height - h) / 2, width: w, height: h, box };
+}
+
+function eventToUV(event) {
+  const r = pictureRect();
+  if (!r) return null;
+  const x = event.clientX - r.box.left;
+  const y = event.clientY - r.box.top;
+  const u = (x - r.left) / r.width;
+  const v = (y - r.top) / r.height;
+  if (u < -0.02 || u > 1.02 || v < -0.02 || v > 1.02) return null;
+  return [Math.max(0, Math.min(1, u)), Math.max(0, Math.min(1, v))];
+}
+
+function uvToXY(u, v, r) {
+  return [r.left + u * r.width, r.top + v * r.height];
+}
+
+function svgEl(tag, attrs = {}) {
+  const el = document.createElementNS(OL_SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+  return el;
+}
+
+function paintOverlay() {
+  const svg = $("overlay");
+  if (!state || !state.running) {
+    svg.replaceChildren();
+    return;
+  }
+  const r = pictureRect();
+  if (!r) return;
+  svg.setAttribute("viewBox", `0 0 ${r.box.width} ${r.box.height}`);
+  const nodes = [];
+
+  for (const item of outlines) {
+    const chosen = item.id === olSelected;
+    const pts = item.points.map(([u, v]) => uvToXY(u, v, r));
+    const poly = svgEl("polygon", {
+      class: "ol-poly" + (chosen ? " chosen" : ""),
+      points: pts.map((p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(" "),
+      stroke: item.color || OL_COLOURS[item.kind] || "#4aa3ff",
+      fill: item.color || OL_COLOURS[item.kind] || "#4aa3ff",
+      "data-id": item.id,
+    });
+    nodes.push(poly);
+
+    // Label at centroid.
+    const cx = pts.reduce((s, p) => s + p[0], 0) / pts.length;
+    const cy = pts.reduce((s, p) => s + p[1], 0) / pts.length;
+    const label = svgEl("text", { class: "ol-tag", x: cx.toFixed(1), y: cy.toFixed(1) });
+    const role = item.kind === "robot" && item.meta && item.meta.role
+      ? ` (${item.meta.role.toUpperCase()})` : "";
+    label.textContent = item.name + role;
+    nodes.push(label);
+
+    if (chosen) {
+      pts.forEach(([x, y], index) => {
+        const handle = svgEl("circle", {
+          class: "ol-handle",
+          cx: x.toFixed(1), cy: y.toFixed(1), r: 6,
+          stroke: item.color || OL_COLOURS[item.kind] || "#4aa3ff",
+          "data-id": item.id, "data-index": index,
+        });
+        nodes.push(handle);
+      });
+    }
+  }
+
+  if (olPreview && olPreview.length >= 3 && olTool !== "edit") {
+    const pts = olPreview.map(([u, v]) => uvToXY(u, v, r));
+    nodes.push(svgEl("polygon", {
+      class: "ol-preview",
+      points: pts.map((p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(" "),
+    }));
+  }
+
+  svg.replaceChildren(...nodes);
+}
+
+function paintOutlineEditor() {
+  const item = getSelectedOutline();
+  $("snap-oval").disabled = !item;
+  $("snap-rect").disabled = !item;
+  $("outline-edit").hidden = !item;
+  if (!item) return;
+  if (document.activeElement !== $("ol-name")) $("ol-name").value = item.name;
+  $("ol-shape").textContent = `${OL_LABELS[item.kind] || item.kind} · ${item.shape} · ${item.points.length} pts`;
+  const isRobot = item.kind === "robot";
+  $("ol-role-wrap").hidden = !isRobot;
+  if (isRobot) $("ol-role").value = (item.meta && item.meta.role) || "team";
+}
+
+function paintOutlineSidebar() {
+  const sam = state && state.sam;
+  const chipList = [];
+  if (sam && sam.available) chipList.push(["good", "MobileSAM ready (CPU)"]);
+  else chipList.push(["", "Fast outline (no MobileSAM weights)"]);
+  chipList.push(["", `${outlines.length} saved`]);
+  $("ol-chips").replaceChildren(...chipList.map(([kind, text]) => {
+    const c = document.createElement("span");
+    c.className = `chip ${kind}`;
+    c.textContent = text;
+    return c;
+  }));
+
+  const sign = JSON.stringify([outlines, olSelected]);
+  if (sign === olListSign) return;
+  olListSign = sign;
+  if (!outlines.length) {
+    $("ol-list").innerHTML = '<p class="empty">No outlines yet. Pick Floor, Zone, Base, Token or Robot and click the camera feed.</p>';
+    return;
+  }
+  const ul = document.createElement("ul");
+  ul.className = "ol-list";
+  for (const item of outlines) {
+    const li = document.createElement("li");
+    if (item.id === olSelected) li.className = "chosen";
+    const dot = document.createElement("span");
+    dot.className = "ol-dot";
+    dot.style.background = item.color || OL_COLOURS[item.kind] || "#4aa3ff";
+    const name = document.createElement("span");
+    name.className = "ol-name";
+    name.textContent = item.name;
+    const meta = document.createElement("span");
+    meta.className = "ol-meta";
+    meta.textContent = `${item.shape}`;
+    const rm = document.createElement("button");
+    rm.type = "button";
+    rm.textContent = "×";
+    rm.title = `Remove ${item.name}`;
+    rm.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      removeOutline(item.id);
+    });
+    li.addEventListener("click", () => {
+      olSelected = item.id;
+      setTool("edit");
+      paintOutlineEditor();
+      paintOutlineSidebar();
+      paintOverlay();
+    });
+    li.append(dot, name, meta, rm);
+    ul.append(li);
+  }
+  $("ol-list").replaceChildren(ul);
+}
+
+async function saveOutlines(noteText = null) {
+  olSaving = true;
+  try {
+    state = await call("/api/vision/outlines", { outlines });
+    outlines = state.outlines || [];
+    if (olSelected && !outlines.some((o) => o.id === olSelected)) {
+      olSelected = null;
+    }
+    paintOverlay();
+    paintOutlineEditor();
+    paintOutlineSidebar();
+    chips();
+    if (noteText) olSay(noteText);
+  } catch (error) {
+    olSay(error.message, true);
+  } finally {
+    olSaving = false;
+  }
+}
+
+function nextOutlineIdentity(kind) {
+  if (kind === "floor") return { id: "floor", name: "Floor" };
+  let n = 1;
+  while (outlines.some((o) => o.id === `${kind}-${n}`)) n++;
+  return { id: `${kind}-${n}`, name: `${OL_LABELS[kind]} ${n}` };
+}
+
+async function requestHoverPreview(uv) {
+  if (!state || !state.running || olTool === "edit") return;
+  const now = Date.now();
+  if (olHoverBusy || now - olHoverAt < 70) {
+    olHoverQueued = uv;
+    return;
+  }
+  olHoverBusy = true;
+  olHoverAt = now;
+  olHoverQueued = null;
+  try {
+    const res = await call("/api/vision/outline/preview", {
+      u: uv[0], v: uv[1], tolerance: olTolControl.value,
+    });
+    if (olTool !== "edit") {
+      olPreview = res.points;
+      paintOverlay();
+    }
+  } catch (e) {
+    // Ignore transient hover errors while camera restarts.
+  } finally {
+    olHoverBusy = false;
+    if (olHoverQueued && olTool !== "edit") {
+      const next = olHoverQueued;
+      olHoverQueued = null;
+      setTimeout(() => requestHoverPreview(next), 35);
+    }
+  }
+}
+
+async function handlePickClick(uv) {
+  const kind = olTool;
+  olSay(`Refining ${OL_LABELS[kind].toLowerCase()}…`);
+  try {
+    const res = await call("/api/vision/outline/click", {
+      u: uv[0], v: uv[1], tolerance: olTolControl.value,
+    });
+    const { id, name } = nextOutlineIdentity(kind);
+    const meta = kind === "robot" ? { role: "team" } : {};
+    const entry = {
+      id, kind, name,
+      shape: res.shape || "polygon",
+      points: res.points,
+      color: OL_COLOURS[kind],
+      meta,
+    };
+    const existingIdx = outlines.findIndex((o) => o.id === id);
+    if (existingIdx >= 0) outlines[existingIdx] = entry;
+    else outlines.push(entry);
+    olSelected = id;
+    olPreview = null;
+    setTool("edit");
+    const how = res.method === "sam"
+      ? `MobileSAM (${res.elapsed_ms} ms)`
+      : `fast outline (${res.elapsed_ms} ms${res.fallback_reason ? ", " + res.fallback_reason.replaceAll("_", " ") : ""})`;
+    await saveOutlines(`${name} outlined via ${how} · saved. Drag points or snap to oval/rectangle.`);
+  } catch (error) {
+    olSay(error.message, true);
+  }
+}
+
+async function snapSelected(shape) {
+  const item = getSelectedOutline();
+  if (!item) return;
+  try {
+    const res = await call("/api/vision/outline/snap", {
+      points: item.points, shape,
+    });
+    item.points = res.points;
+    item.shape = res.shape;
+    await saveOutlines(`${item.name} snapped to ${shape} · saved.`);
+  } catch (error) {
+    olSay(error.message, true);
+  }
+}
+
+async function removeOutline(id) {
+  outlines = outlines.filter((o) => o.id !== id);
+  if (olSelected === id) olSelected = null;
+  await saveOutlines("Outline removed · saved.");
+}
+
+function insertPointOnEdge(item, uv) {
+  const pts = item.points;
+  if (pts.length >= 64) return false;
+  let bestIdx = 0, bestDist = Infinity;
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i], b = pts[(i + 1) % pts.length];
+    const dx = b[0] - a[0], dy = b[1] - a[1];
+    const len2 = dx * dx + dy * dy || 1e-12;
+    const t = Math.max(0, Math.min(1, ((uv[0] - a[0]) * dx + (uv[1] - a[1]) * dy) / len2));
+    const px = a[0] + t * dx, py = a[1] + t * dy;
+    const d = Math.hypot(uv[0] - px, uv[1] - py);
+    if (d < bestDist) { bestDist = d; bestIdx = i + 1; }
+  }
+  pts.splice(bestIdx, 0, [Number(uv[0].toFixed(4)), Number(uv[1].toFixed(4))]);
+  item.shape = "polygon";
+  return true;
+}
+
+// Wire outline toolbar and SVG events.
+for (const btn of document.querySelectorAll("[data-tool]")) {
+  btn.addEventListener("click", () => setTool(btn.dataset.tool));
+}
+$("snap-oval").addEventListener("click", () => snapSelected("oval"));
+$("snap-rect").addEventListener("click", () => snapSelected("rectangle"));
+$("ol-delete").addEventListener("click", () => {
+  if (olSelected) removeOutline(olSelected);
+});
+$("ol-name").addEventListener("change", () => {
+  const item = getSelectedOutline();
+  const next = $("ol-name").value.trim();
+  if (!item || !next || next === item.name) return;
+  item.name = next;
+  saveOutlines(`Renamed to ${next} · saved.`);
+});
+$("ol-role").addEventListener("change", () => {
+  const item = getSelectedOutline();
+  if (!item || item.kind !== "robot") return;
+  item.meta = Object.assign({}, item.meta, { role: $("ol-role").value });
+  saveOutlines(`${item.name} set to ${$("ol-role").value.toUpperCase()} · saved.`);
+});
+
+$("overlay").addEventListener("pointermove", (event) => {
+  const uv = eventToUV(event);
+  if (olDrag) {
+    if (!uv) return;
+    const item = outlines.find((o) => o.id === olDrag.id);
+    if (!item) return;
+    item.points[olDrag.index] = [Number(uv[0].toFixed(4)), Number(uv[1].toFixed(4))];
+    item.shape = "polygon";
+    paintOverlay();
+    return;
+  }
+  if (olTool !== "edit" && uv) {
+    requestHoverPreview(uv);
+  }
+});
+
+$("overlay").addEventListener("pointerleave", () => {
+  if (olPreview) {
+    olPreview = null;
+    olHoverQueued = null;
+    paintOverlay();
+  }
+});
+
+$("overlay").addEventListener("pointerdown", (event) => {
+  if (event.button !== 0) return;
+  const target = event.target;
+  if (target.classList && target.classList.contains("ol-handle")) {
+    const id = target.dataset.id;
+    const index = Number(target.dataset.index);
+    const item = outlines.find((o) => o.id === id);
+    if (!item) return;
+    if (event.shiftKey && item.points.length > 3) {
+      item.points.splice(index, 1);
+      item.shape = "polygon";
+      saveOutlines("Point removed · saved.");
+      return;
+    }
+    olDrag = { id, index };
+    $("overlay").setPointerCapture(event.pointerId);
+    event.preventDefault();
+    return;
+  }
+  if (olTool !== "edit") {
+    const uv = eventToUV(event);
+    if (uv) handlePickClick(uv);
+    return;
+  }
+  if (target.classList && target.classList.contains("ol-poly")) {
+    olSelected = target.dataset.id;
+    paintOutlineEditor();
+    paintOutlineSidebar();
+    paintOverlay();
+  } else {
+    olSelected = null;
+    paintOutlineEditor();
+    paintOutlineSidebar();
+    paintOverlay();
+  }
+});
+
+$("overlay").addEventListener("pointerup", (event) => {
+  if (!olDrag) return;
+  const dragged = olDrag;
+  olDrag = null;
+  try { $("overlay").releasePointerCapture(event.pointerId); } catch (e) {}
+  const item = outlines.find((o) => o.id === dragged.id);
+  if (item) saveOutlines(`${item.name} updated · saved.`);
+});
+
+$("overlay").addEventListener("contextmenu", (event) => {
+  const target = event.target;
+  if (target.classList && target.classList.contains("ol-handle")) {
+    event.preventDefault();
+    const item = outlines.find((o) => o.id === target.dataset.id);
+    const index = Number(target.dataset.index);
+    if (item && item.points.length > 3) {
+      item.points.splice(index, 1);
+      item.shape = "polygon";
+      saveOutlines("Point removed · saved.");
+    }
+  }
+});
+
+$("overlay").addEventListener("dblclick", (event) => {
+  if (olTool !== "edit") return;
+  const target = event.target;
+  if (target.classList && target.classList.contains("ol-poly")) {
+    const item = outlines.find((o) => o.id === target.dataset.id);
+    const uv = eventToUV(event);
+    if (item && uv && insertPointOnEdge(item, uv)) {
+      olSelected = item.id;
+      saveOutlines("Point added · saved.");
+    }
+  }
+});
+
+window.addEventListener("resize", paintOverlay);
+$("picture").addEventListener("load", paintOverlay);
+
 async function poll() {
   try {
     state = await call("/api/vision");
     try { tagRobots = await call("/api/tag_robots"); } catch (e) {}
     if (!formFilled) fillForm(state.settings);
+    if (!olDrag && !olSaving) {
+      outlines = state.outlines || [];
+      if (olSelected && !outlines.some((o) => o.id === olSelected)) {
+        olSelected = null;
+      }
+    }
     showFeed(); paintTokens(); chips(); table(); maps(); plan();
+    paintOutlineEditor(); paintOutlineSidebar(); paintOverlay();
     if (state.error) say(`Camera stopped: ${state.error}`, true);
     else if (state.running) say(`${state.fps} fps · ${state.tags.length} tags`);
     else if (state.tags_from === "topic") say("From apriltag_node");
