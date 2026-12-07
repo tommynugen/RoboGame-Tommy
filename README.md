@@ -1201,6 +1201,49 @@ turns the floor outline into the new rectangle and keeps the other
 outlines. No browser on the test machine, so the page itself was checked
 for script errors with `node --check`, not clicked through.
 
+### Floor lock: outlines stay put when the camera is nudged
+
+When the floor or any other outline is saved, the tab keeps a small grey
+copy of the picture (480 px across) as the reference
+(`floor_lock.py`). About once a second, not every frame, so a slow PC
+keeps up, the live picture is matched to it and every outline and the
+arena's corners are moved to follow, so the zones and the cm mapping
+stay on the real floor. No AprilTags are needed. It tries, in turn:
+
+1. **Picture features**: ORB corners matched between the two pictures
+   and a homography fitted with RANSAC (needs OpenCV; about 2 ms).
+2. **Edges**, the backup: the pictures' edges lined up by phase
+   correlation, trying turns of up to 8 degrees (numpy only; about
+   40 ms). It also works on plain walls where ORB finds too little.
+3. **Corner tags**, optional: if tags 1 to 4 were in view when the
+   reference was taken and are now.
+
+A match that moves the picture by more than a quarter of its size, flips
+it, or grows or shrinks the floor by more than about half is thrown away.
+If nothing matches, the last good place is kept. The move is always
+worked out from the reference, never added up frame to frame, so it does
+not drift. What is saved in `match.json` stays where it was drawn; the
+tab, the Scoring tab and token counting use the moved places. Saving an
+outline again (or dragging the corners on the Scoring tab) takes the
+picture as it is then as the new reference. The reference is kept beside
+`match.json` as `floor-reference.npz`, so the lock holds over a restart.
+
+A badge by the picture says **floor locked**, **following ... moved N
+px**, **lost: outlines held**, or **off**. The Settings card's Floor lock
+part turns it off, sets how often it looks (0.2 to 30 s, default 1 s), and
+whether the corner tags may step in.
+
+Checked on 2026-12-06: `test_floor_lock.py` turns and slides a made-up
+arena picture (up to 4.5 degrees and 18 px) and checks the floor and zone
+points land within 3 px of where they went, by features (with OpenCV) and
+by edges (without); that a lost match keeps the last place and the tags
+take over; that new outlines take a new reference and a saved one is
+loaded on restart; and that the Vision tab gives moved outlines and
+corners while the saved ones stay put. Run with and without OpenCV. Also
+run through the tab's real camera and worker threads with a fake camera
+nudged 15 px and 2 degrees part way: the zone followed within 1 s, to
+0.2 px. Not yet nudged on the real arena camera.
+
 ### Counting tokens from the camera
 
 The Vision tab's Tokens card counts the coloured pucks in each zone

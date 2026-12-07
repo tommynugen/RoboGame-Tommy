@@ -62,6 +62,9 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 PAGE = os.path.join(HERE, "scoring.html")
 FILE_NAME = "match.json"
 PRESETS_NAME = "match-presets.json"
+# The floor lock's reference picture, kept beside match.json so the lock
+# holds over a restart.
+REFERENCE_NAME = "floor-reference.npz"
 MAX_PRESETS = 40
 MAX_UNDO = 60
 # Changes to the same thing this close together are one step to undo
@@ -584,6 +587,9 @@ class Scoring:
         self.last_change = (None, 0.0)  # (what, time.monotonic())
         self.presets_path = presets_file(path)
         self.presets = self.load_presets()
+        if path:
+            vision.floor_lock.path = os.path.join(os.path.dirname(path),
+                                                  REFERENCE_NAME)
         self.preset = None  # the preset last saved or loaded
         self.log = None
         self.log_match = None

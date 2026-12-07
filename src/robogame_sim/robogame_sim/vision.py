@@ -49,7 +49,7 @@ try:
 except ImportError:
     Image = ImageDraw = None
 
-from robogame_sim import token_count, vision_outline
+from robogame_sim import floor_lock, token_count, vision_outline
 
 PAGE_NAME = "vision.html"
 TOPIC = "/arena/tags"
@@ -79,12 +79,20 @@ DEFAULTS = {
     "draw_arena": True,
     "draw_grid": False,
     "jpeg_quality": 75,
+    # Keep the floor outline and zones in place when the camera is nudged,
+    # by matching the picture to the one taken when they were set, every
+    # lock_every s (not every frame: the host PC is slow). lock_tags: use
+    # the corner tags when the picture cannot be matched.
+    "floor_lock": True,
+    "lock_every": 1.0,
+    "lock_tags": True,
 }
 LIMITS = {
     "width": (160, 3840), "height": (120, 2160), "fps": (1, 60),
     "arena_cm": (10.0, 1000.0), "corner_push": (-400.0, 400.0),
     "thresh_min": (3, 99), "thresh_max": (3, 199), "thresh_step": (1, 50),
     "min_perimeter": (0.001, 1.0), "jpeg_quality": (10, 95),
+    "lock_every": (0.2, 30.0),
 }
 
 
@@ -478,6 +486,11 @@ class Vision:
         self.outlines = []
         self.on_outlines = None
         self.refiner = vision_outline.SamRefiner()
+        # The floor lock: the outlines and corners above stay as saved;
+        # floor_shift moves them to where they are on the picture now.
+        self.floor_lock = floor_lock.FloorLock()
+        self.floor_shift = None
+        self.lock_at = 0.0
 
     def say(self, text, level="info"):
         if self.book is not None:
@@ -605,6 +618,8 @@ class Vision:
                 if detector is None:
                     continue
                 self.process(frame, detector, settings, encode=False)
+                if self.lock_due(settings):
+                    self.check_lock(frame)
                 frames += 1
                 now = time.monotonic()
                 if now - last >= 0.5:
@@ -629,7 +644,7 @@ class Vision:
             quality = [cv2.IMWRITE_JPEG_QUALITY, settings["jpeg_quality"]]
             clean = cv2.imencode(".jpg", self.raw, quality)[1].tobytes() \
                 if self.clean_viewers > 0 else None
-            hand = self.hand_corners
+            hand = self.live_hand()
             height, width = frame.shape[:2]
             draw(frame, tags, hand_points(hand, width, height) if hand
                  else corners, settings)
@@ -676,7 +691,7 @@ class Vision:
         self.tag_corners = corners
         matrix, self.arena_from = self.matrix, \
             "tags" if corners else "last seen"
-        hand = self.hand_corners
+        hand = self.live_hand()
         if hand:
             matrix = arena_matrix(hand_points(hand, width, height), side)
             self.arena_from = "by hand"
@@ -761,7 +776,7 @@ class Vision:
             tokens_on = self.tokens_on
             tokens = dict(self.tokens, zones=self.live_zones) \
                 if tokens_on else None
-            overlay = (self.tags, self.corners, self.hand_corners, tokens_on,
+            overlay = (self.tags, self.corners, self.live_hand(), tokens_on,
                        self.view_matrix, tokens, self.token_found,
                        self.token_counts)
         return self.frame_number, None, frame, settings, overlay
@@ -792,6 +807,69 @@ class Vision:
                         self._jpeg_cache = jpeg
                         self.jpeg = jpeg
         return number, jpeg
+
+    # The floor lock
+
+    def _moved(self, points):
+        """points (shares) where they are on the picture now."""
+        shift = self.floor_shift
+        if shift is None or not points:
+            return copy.deepcopy(points)
+        return [[round(float(u), 4), round(float(v), 4)]
+                for u, v in floor_lock.move(shift, points)]
+
+    def live_hand(self):
+        """The corners placed by hand, moved with the camera."""
+        return self._moved(self.hand_corners) if self.hand_corners else \
+            self.hand_corners
+
+    def live_outlines(self):
+        """The outlines, moved with the camera."""
+        return [dict(o, points=self._moved(o["points"]),
+                     meta=copy.deepcopy(o.get("meta", {})))
+                for o in self.outlines]
+
+    def lock_due(self, settings):
+        """Whether the lock should look at the picture now: every
+        lock_every s, or at once when the outlines changed."""
+        if time.monotonic() - self.lock_at >= settings["lock_every"]:
+            return True
+        return settings["floor_lock"] and self.floor_lock.key != \
+            floor_lock.outline_key(self.outlines, self.hand_corners)
+
+    def check_lock(self, frame):
+        """Matches frame to the lock's reference picture and moves the
+        outlines and corners to follow."""
+        self.lock_at = time.monotonic()
+        settings = self.settings
+        if not settings["floor_lock"]:
+            if self.floor_lock.state != "off":
+                self.floor_lock.forget()
+                self.floor_lock.state = "off"
+            self.floor_shift = None
+            return
+        key = floor_lock.outline_key(self.outlines, self.hand_corners)
+        before = self.floor_lock.state
+        try:
+            shift = self.floor_lock.check(frame, key, self.tag_corners,
+                                          settings["lock_tags"])
+        except Exception as error:  # a bad match must not stop the camera
+            self.say(f"floor lock: {error}", "error")
+            return
+        with self.lock:
+            self.floor_shift = shift
+            self._jpeg_cache = None
+        now = self.floor_lock.state
+        if now != before and "lost" in (now, before):
+            self.say(f"floor lock {now}: {self.floor_lock.detail}",
+                     "warn" if now == "lost" else "info")
+
+    def lock_status(self):
+        status = self.floor_lock.status()
+        status["on"] = bool(self.settings["floor_lock"])
+        if not status["on"]:
+            status["state"] = "off"
+        return status
 
     # The page
 
@@ -826,8 +904,9 @@ class Vision:
                 "matrix": None if self.view_matrix is None
                 else [[float(v) for v in row] for row in self.view_matrix],
                 "tag_cm": {str(k): v for k, v in self.tag_cm.items()},
-                "outlines": copy.deepcopy(self.outlines),
-                "hand_corners": copy.deepcopy(self.hand_corners),
+                "outlines": self.live_outlines(),
+                "hand_corners": self.live_hand(),
+                "lock": self.lock_status(),
                 "sam": self.refiner.status(),
                 "can_test_plain": bool(Image is not None and np is not None),
             }
@@ -885,6 +964,9 @@ class Vision:
         with self.lock:
             self.outlines = cleaned
             self.hand_corners = floor_corners
+            # Saved where they are on the picture now: no shift until the
+            # lock takes this picture as its new reference.
+            self.floor_shift = None
             self._jpeg_cache = None
         if self.on_outlines is not None:
             self.on_outlines(copy.deepcopy(cleaned), floor_corners)
