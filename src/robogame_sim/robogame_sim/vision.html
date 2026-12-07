@@ -81,6 +81,7 @@
   }
   #outline-edit[hidden] { display: none; }
   #outline-edit input[type=text] { width: 140px; padding: 4px 8px; }
+  #outline-edit input[type=number] { width: 64px; padding: 4px 6px; }
   #source { max-width: 280px; }
   #source-url { width: 220px; }
   #feed {
@@ -118,6 +119,18 @@
     fill: #ffffff; font: 600 12px system-ui, sans-serif;
     paint-order: stroke; stroke: rgba(0, 0, 0, .75); stroke-width: 3px;
     pointer-events: none; text-anchor: middle; dominant-baseline: central;
+  }
+  /* Tracked robots on the feed: CPU or a team's, dashed when unsure. */
+  #overlay .rb-dot {
+    fill: var(--robot); stroke: #ffffff; stroke-width: 2;
+    vector-effect: non-scaling-stroke; pointer-events: none;
+  }
+  #overlay .rb-dot.cpu { fill: var(--accent); }
+  #overlay .rb-dot.unsure { stroke-dasharray: 3 3; fill-opacity: .5; }
+  #overlay .rb-tag {
+    fill: #ffffff; font: 700 12px system-ui, sans-serif;
+    paint-order: stroke; stroke: rgba(0, 0, 0, .8); stroke-width: 3px;
+    pointer-events: none; text-anchor: middle;
   }
   .ol-list { list-style: none; padding: 0; margin: 8px 0 0; font-size: 13px; }
   .ol-list li {
@@ -168,7 +181,7 @@
              border-bottom: 1px solid var(--line); }
   .maps li span { flex: 1; }
   .maps .off { color: var(--muted); }
-  .maps .bad { color: var(--bad); }
+  .maps .bad, #track-list .bad { color: var(--bad); }
   .hint { color: var(--muted); font-size: 12px; margin: 8px 0 0; }
 </style>
 </head>
@@ -220,11 +233,17 @@
       </div>
       <div id="outline-edit" hidden>
         <label>Name <input type="text" id="ol-name" maxlength="32"></label>
-        <label id="ol-role-wrap" hidden>Role
-          <select id="ol-role">
-            <option value="team">Team</option>
-            <option value="cpu">CPU</option>
-          </select>
+        <label id="ol-role-wrap" hidden
+               title="CPU drives itself; a team's robot is driven by a player">Side
+          <select id="ol-role"></select>
+        </label>
+        <label id="ol-robot-wrap" hidden
+               title="Its Bluetooth number, so a lost CPU robot can be wiggled to find it">Robot no.
+          <input type="number" id="ol-robot" min="0" step="1">
+        </label>
+        <label id="ol-owner-wrap" hidden
+               title="Whose base this is: a robot clicked on it takes this side">Owner
+          <select id="ol-owner"></select>
         </label>
         <span id="ol-shape" class="chip"></span>
         <button type="button" id="ol-delete">Remove</button>
@@ -233,7 +252,10 @@
         click to refine (MobileSAM on CPU when installed, fast outline fallback
         otherwise), drag any point to adjust, or tap Snap oval / Snap rectangle.
         Double-click an edge to add a point; right-click or Shift-click a point
-        to remove it. Changes save to <code>match.json</code> at once.</p>
+        to remove it. Changes save to <code>match.json</code> at once.
+        A robot clicked on a Base starts there and takes the base's Owner
+        (CPU or a team; else the Scoring tab's Base zone's team): set the
+        owners first.</p>
     </section>
   </div>
   <aside>
@@ -247,7 +269,10 @@
       <h2>Robots without tags</h2>
       <p class="hint">Clear the arena, press Learn empty floor, then put the
         robots back. Each Robot outline is followed by how it differs from the
-        empty floor, with its heading from its shape and the way it moves.</p>
+        empty floor, with its heading from its shape and the way it moves.
+        A robot lost or mixed up with another is put right when it is back
+        on its starting base, or, a CPU robot with its Robot no. set, by
+        turning it left and right for a moment and seeing which one turned.</p>
       <div class="chips" id="track-chips"></div>
       <button id="track-learn" title="Average a few pictures of the empty floor">Learn empty floor</button>
       <button id="track-forget">Forget</button>
@@ -480,8 +505,12 @@ function trackPanel() {
     : track.learned ? chip("good", `floor learned, ${track.blobs} blobs`)
     : chip("", "empty floor not learned");
   $("track-list").innerHTML = robots.length ? "<table><tr><th>Robot</th>"
-    + "<th>x, y cm</th><th>Heading</th><th>cm/s</th></tr>" + robots.map((r) =>
-    `<tr><td>${r.name}${r.seen ? "" : " (hidden)"}</td><td>${r.x_cm}, `
+    + "<th>Side</th><th>Known</th><th>x, y cm</th><th>Heading</th>"
+    + "<th>cm/s</th></tr>" + robots.map((r) =>
+    `<tr><td>${esc(r.title || r.name)}${r.seen ? "" : " (hidden)"}</td>`
+    + `<td>${esc(r.label || "")}</td><td${r.id === "unsure" ? ' class="bad"'
+    : ""} title="${esc(r.id_why || "")}">${r.wiggling ? "wiggling…"
+    : esc(HOW[r.id] || r.id || "")}</td><td>${r.x_cm}, `
     + `${r.y_cm}</td><td>${r.heading_deg === null ? "–"
     : r.heading_deg.toFixed(0) + "°"}</td><td>${r.speed_cm_s}</td></tr>`
   ).join("") + "</table>" : "";
@@ -610,7 +639,8 @@ function plan() {
     }
     ctx.globalAlpha = 1;
     ctx.fillStyle = colour("--ink");
-    ctx.fillText(robot.name, x, y - 24);
+    ctx.fillText(robot.label ? `${robot.title} · ${robot.label}`
+      : robot.name, x, y - 24);
   }
   if (!state.arena_found && !(state.robots || []).length) {
     ctx.fillStyle = colour("--muted");
@@ -721,6 +751,46 @@ const olTolControl = slider({
 });
 $("ol-tol").append(olTolControl);
 
+// Sides: "cpu" or "team:<name>" in the pickers.
+let teamNames = [];
+let teamsAt = 0;
+const esc = (text) => String(text).replace(/[&<>"]/g,
+  (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"})[c]);
+function robotSide(meta) {
+  meta = meta || {};
+  return meta.role === "cpu" ? "cpu" : `team:${meta.team || ""}`;
+}
+function sideLabel(meta) {
+  meta = meta || {};
+  return meta.role === "cpu" ? "CPU" : (meta.team || "Team");
+}
+function ownerSide(meta) {
+  const owner = ((meta || {}).owner || "").trim();
+  if (!owner) return "";
+  return owner.toLowerCase() === "cpu" ? "cpu" : `team:${owner}`;
+}
+function sideOptions(select, value, forBase) {
+  const choices = [...(forBase ? [["", "Nobody"]] : []), ["cpu", "CPU"],
+    ...teamNames.map((name) => [`team:${name}`, name]),
+    ...(forBase ? [] : [["team:", "Team (no name)"]])];
+  if (!choices.some(([v]) => v === value)) {
+    choices.push([value, value.replace(/^team:/, "")]);
+  }
+  const sign = JSON.stringify(choices);
+  if (select.dataset.sign !== sign) {
+    select.replaceChildren(...choices.map(([v, text]) => {
+      const option = document.createElement("option");
+      option.value = v;
+      option.textContent = text;
+      return option;
+    }));
+    select.dataset.sign = sign;
+  }
+  if (document.activeElement !== select) select.value = value;
+}
+const HOW = { tracked: "tracked", base: "by its base", wiggle: "by a wiggle",
+  unsure: "unsure" };
+
 let outlines = [];
 let olTool = "edit";       // "edit" | "floor" | "zone" | "base" | "token" | "robot"
 let olSelected = null;     // outline id
@@ -819,9 +889,8 @@ function paintOverlay() {
     const cx = pts.reduce((s, p) => s + p[0], 0) / pts.length;
     const cy = pts.reduce((s, p) => s + p[1], 0) / pts.length;
     const label = svgEl("text", { class: "ol-tag", x: cx.toFixed(1), y: cy.toFixed(1) });
-    const role = item.kind === "robot" && item.meta && item.meta.role
-      ? ` (${item.meta.role.toUpperCase()})` : "";
-    label.textContent = item.name + role;
+    const side = item.kind === "robot" ? ` (${sideLabel(item.meta)})` : "";
+    label.textContent = item.name + side;
     nodes.push(label);
 
     if (chosen) {
@@ -845,6 +914,22 @@ function paintOverlay() {
     }));
   }
 
+  // Where tracking has each robot now, with its side.
+  for (const robot of state.robots || []) {
+    if (robot.u === undefined) continue;
+    const [x, y] = uvToXY(robot.u, robot.v, r);
+    const unsure = robot.id === "unsure";
+    nodes.push(svgEl("circle", {
+      class: `rb-dot ${robot.role}${unsure ? " unsure" : ""}`,
+      cx: x.toFixed(1), cy: y.toFixed(1), r: 7,
+    }));
+    const tag = svgEl("text", { class: "rb-tag", x: x.toFixed(1),
+      y: (y - 12).toFixed(1) });
+    tag.textContent = `${robot.title} · ${robot.label}`
+      + (robot.wiggling ? " (wiggling)" : unsure ? " ?" : "");
+    nodes.push(tag);
+  }
+
   svg.replaceChildren(...nodes);
 }
 
@@ -856,9 +941,17 @@ function paintOutlineEditor() {
   if (!item) return;
   if (document.activeElement !== $("ol-name")) $("ol-name").value = item.name;
   $("ol-shape").textContent = `${OL_LABELS[item.kind] || item.kind} · ${item.shape} · ${item.points.length} pts`;
-  const isRobot = item.kind === "robot";
+  const isRobot = item.kind === "robot", isBase = item.kind === "base";
   $("ol-role-wrap").hidden = !isRobot;
-  if (isRobot) $("ol-role").value = (item.meta && item.meta.role) || "team";
+  $("ol-robot-wrap").hidden = !isRobot;
+  $("ol-owner-wrap").hidden = !isBase;
+  if (isRobot) {
+    sideOptions($("ol-role"), robotSide(item.meta), false);
+    if (document.activeElement !== $("ol-robot")) {
+      $("ol-robot").value = (item.meta || {}).robot ?? "";
+    }
+  }
+  if (isBase) sideOptions($("ol-owner"), ownerSide(item.meta), true);
 }
 
 function paintOutlineSidebar() {
@@ -981,13 +1074,13 @@ async function handlePickClick(uv) {
       u: uv[0], v: uv[1], tolerance: olTolControl.value,
     });
     const { id, name } = nextOutlineIdentity(kind);
-    const meta = kind === "robot" ? { role: "team" } : {};
+    // A robot's side and base are filled in by the app (robot_ids.py).
     const entry = {
       id, kind, name,
       shape: res.shape || "polygon",
       points: res.points,
       color: OL_COLOURS[kind],
-      meta,
+      meta: {},
     };
     const existingIdx = outlines.findIndex((o) => o.id === id);
     if (existingIdx >= 0) outlines[existingIdx] = entry;
@@ -999,6 +1092,12 @@ async function handlePickClick(uv) {
       ? `MobileSAM (${res.elapsed_ms} ms)`
       : `fast outline (${res.elapsed_ms} ms${res.fallback_reason ? ", " + res.fallback_reason.replaceAll("_", " ") : ""})`;
     await saveOutlines(`${name} outlined via ${how} · saved. Drag points or snap to oval/rectangle.`);
+    const saved = outlines.find((o) => o.id === id);
+    if (kind === "robot" && saved) {
+      olSay(`${name} registered as ${sideLabel(saved.meta)}`
+        + (saved.meta.base ? ` on ${(outlines.find((o) => o.id === saved.meta.base) || {}).name || saved.meta.base}` : ", on no base")
+        + `, via ${how}. Change its side below.`);
+    }
   } catch (error) {
     olSay(error.message, true);
   }
@@ -1062,8 +1161,38 @@ $("ol-name").addEventListener("change", () => {
 $("ol-role").addEventListener("change", () => {
   const item = getSelectedOutline();
   if (!item || item.kind !== "robot") return;
-  item.meta = Object.assign({}, item.meta, { role: $("ol-role").value });
-  saveOutlines(`${item.name} set to ${$("ol-role").value.toUpperCase()} · saved.`);
+  const value = $("ol-role").value;
+  const meta = Object.assign({}, item.meta);
+  delete meta.team;
+  if (value === "cpu") meta.role = "cpu";
+  else {
+    meta.role = "team";
+    if (value.slice(5)) meta.team = value.slice(5);
+  }
+  item.meta = meta;
+  saveOutlines(`${item.name} set to ${sideLabel(meta)} · saved.`);
+});
+$("ol-robot").addEventListener("change", () => {
+  const item = getSelectedOutline();
+  if (!item || item.kind !== "robot") return;
+  const meta = Object.assign({}, item.meta);
+  const number = $("ol-robot").value.trim();
+  if (number === "") delete meta.robot;
+  else meta.robot = Number(number);
+  item.meta = meta;
+  saveOutlines(number === "" ? `${item.name}: no robot number · saved.`
+    : `${item.name} is robot ${number} · saved.`);
+});
+$("ol-owner").addEventListener("change", () => {
+  const item = getSelectedOutline();
+  if (!item || item.kind !== "base") return;
+  const value = $("ol-owner").value;
+  const meta = Object.assign({}, item.meta);
+  if (value === "") delete meta.owner;
+  else meta.owner = value === "cpu" ? "cpu" : value.slice(5);
+  item.meta = meta;
+  saveOutlines(`${item.name} belongs to ${value === "" ? "nobody"
+    : value === "cpu" ? "CPU" : value.slice(5)} · saved.`);
 });
 
 $("overlay").addEventListener("pointermove", (event) => {
@@ -1170,6 +1299,12 @@ async function poll() {
   try {
     state = await call("/api/vision");
     try { tagRobots = await call("/api/tag_robots"); } catch (e) {}
+    if (Date.now() - teamsAt > 5000) {
+      teamsAt = Date.now();
+      try {
+        teamNames = ((await call("/api/teams")).teams || []).map((t) => t.name);
+      } catch (e) {}
+    }
     if (!formFilled) fillForm(state.settings);
     if (!olDrag && !olSaving) {
       outlines = state.outlines || [];

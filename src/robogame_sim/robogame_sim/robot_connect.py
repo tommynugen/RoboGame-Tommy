@@ -1231,6 +1231,11 @@ class RobotConnector:
         if self.console is not None and hasattr(self.console, "send_twist"):
             self.console.send_twist(robot_id, linear, angular)
 
+    def drive(self, robot_id, linear, angular):
+        """One drive command to robot robot_id (m/s, rad/s), as a wiggle
+        sends. The Vision tab wiggles a lost CPU robot with it."""
+        self._drive_wiggle(robot_id, linear, angular)
+
     def _enqueue_wiggle(self, robot_id):
         with self.lock:
             if robot_id in self._wiggle_queued or self.wiggling == robot_id:

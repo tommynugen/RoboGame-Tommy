@@ -42,6 +42,9 @@ MOVING_CM_S = 6.0      # slower than this the heading is not taken from travel
 SMOOTH = 0.5           # how much of a new speed counts, 0 to 1
 COAST_FRAMES = 15      # frames a hidden robot carries on at its speed
 SQUARE = 1.15          # long over short side under this: shape gives no axis
+# What moves with a robot's name when two are swapped back.
+KINEMATICS = ("x", "y", "vx", "vy", "speed", "heading", "at", "seen",
+              "missed")
 
 
 def turn(a, b):
@@ -138,6 +141,33 @@ class Tracker:
         track.missed += 1
         if track.missed > COAST_FRAMES:
             track.vx = track.vy = track.speed = 0.0
+
+    def rebind(self, places):
+        """The ID hook (robot_ids.py): puts the named tracks at the places
+        given, {name: (x_cm, y_cm)}. A track not named that sits on such
+        a place swaps with the named one, so two robots mixed up get
+        their own names back. Gives the tracks' rows."""
+        for name, (x, y) in places.items():
+            track = self.tracks.get(name)
+            if track is None:
+                continue
+            other = min((t for t in self.tracks.values()
+                         if t is not track and t.name not in places),
+                        key=lambda t: math.hypot(t.x - x, t.y - y),
+                        default=None)
+            if other is not None and \
+                    math.hypot(other.x - x, other.y - y) <= self.gate:
+                mine = [getattr(track, k) for k in KINEMATICS]
+                for key in KINEMATICS:
+                    setattr(track, key, getattr(other, key))
+                for key, value in zip(KINEMATICS, mine):
+                    setattr(other, key, value)
+            else:
+                track.vx = track.vy = track.speed = 0.0
+                track.heading = None
+            track.x, track.y = float(x), float(y)
+            track.missed = 0
+        return [t.row() for t in self.tracks.values()]
 
 
 def heading_from(track, blob):
@@ -240,6 +270,7 @@ class RobotTracker:
         self.taken = 0
         self.robots = []
         self.blobs = 0
+        self.last_blobs = []
 
     def learn(self, frames=LEARN_FRAMES):
         """Starts learning the empty floor from the next frames."""
@@ -250,6 +281,7 @@ class RobotTracker:
     def forget(self):
         with self.lock:
             self.background, self.learning, self.robots = None, 0, []
+            self.blobs, self.last_blobs = 0, []
             self.tracker = Tracker()
 
     def status(self):
@@ -261,6 +293,17 @@ class RobotTracker:
 
     def state(self):
         with self.lock:
+            return [dict(r) for r in self.robots]
+
+    def blobs_now(self):
+        """The blobs found in the last frame looked at."""
+        with self.lock:
+            return [dict(b) for b in self.last_blobs]
+
+    def rebind(self, places):
+        """Puts robots' names back where robot_ids found them."""
+        with self.lock:
+            self.robots = self.tracker.rebind(places)
             return [dict(r) for r in self.robots]
 
     def step(self, frame, floor, to_cm, seeds, now):
@@ -283,5 +326,6 @@ class RobotTracker:
         blobs = find_blobs(frame, background, floor, to_cm)
         with self.lock:
             self.blobs = len(blobs)
+            self.last_blobs = list(blobs)
             self.robots = self.tracker.update(blobs, now, seeds)
             return self.robots
