@@ -49,7 +49,7 @@ import threading
 import time
 from html import escape
 
-from robogame_sim import teams as teams_tab, token_count
+from robogame_sim import phone_view, teams as teams_tab, token_count
 from robogame_sim import vision as vision_tab, vision_outline
 
 try:
@@ -603,6 +603,12 @@ class Scoring:
         self.running = threading.Event()
         teams.rules = lambda: self.config
         teams.points = team_points
+        # The phones' live view: the arena's map and the camera's small
+        # picture, each made once for every phone.
+        teams.arena = phone_view.MapCache(
+            lambda: phone_view.arena_map(vision, self.config, zone_box,
+                                         token_count.corners_of)).get
+        teams.video = phone_view.SmallVideo(vision).next
         vision.on_tokens = self.absorb
         vision.on_outlines = self.absorb_outlines
         # A Base zone's team owns the Vision tab's Base outline on it.

@@ -96,6 +96,7 @@
     <button class="send" id="send" type="submit">Sign up</button>
     <p id="note" role="status"></p>
   </form>
+  <p class="again" id="watch" hidden><a href="#" id="watch-link">Back to the live arena</a></p>
   <p class="again" id="again" hidden>
     Signed up as another team by mistake?
     <a href="#" id="fresh">Start a new team</a></p>
@@ -120,6 +121,13 @@ const api = (id) => {
   return `/api/signup${text ? "?" + text : ""}`;
 };
 let teamId = remember();
+// The live arena (live.html) for this phone's team, once signed up.
+const live = () => `/live${CODE ? "?code=" + encodeURIComponent(CODE) : ""}`;
+// A phone already signed up goes straight to the live arena, unless it
+// came back from there to change its picks (?edit=1).
+if (teamId && !new URLSearchParams(location.search).has("edit")) {
+  location.replace(live());
+}
 let maxPoints = 100;
 let ruleset = "V1";
 
@@ -258,7 +266,9 @@ async function load() {
     $("name").value = team.name;
     $("send").textContent = "Save changes";
     $("again").hidden = false;
+    $("watch").hidden = false;
   } else {
+    $("watch").hidden = true;
     $("send").textContent = "Sign up";
     $("again").hidden = true;
   }
@@ -289,7 +299,8 @@ $("form").addEventListener("submit", async (event) => {
     remember(teamId);
     $("send").textContent = "Save changes";
     $("again").hidden = false;
-    note(`${data.name} is in. Change anything and save again.`, "good");
+    note(`${data.name} is in. Opening the live arena…`, "good");
+    setTimeout(() => location.assign(live()), 900);
   } catch (error) {
     note(error.message.includes("fetch")
       ? "Could not reach the game. Are you on the same Wi-Fi?"
@@ -297,6 +308,11 @@ $("form").addEventListener("submit", async (event) => {
   } finally {
     $("send").disabled = false;
   }
+});
+
+$("watch-link").addEventListener("click", (event) => {
+  event.preventDefault();
+  location.assign(live());
 });
 
 $("fresh").addEventListener("click", (event) => {
