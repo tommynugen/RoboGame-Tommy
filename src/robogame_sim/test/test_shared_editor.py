@@ -11,6 +11,8 @@ def test_build_is_one_file():
     # No script or mesh is fetched from a server; only three.js, from
     # unpkg.com through the import map.
     assert not re.search(r'<script src=', page)
+    assert '"/three/' not in page
+    assert f'"{shared_editor.THREE_URL}/build/three.module.js"' in page
     assert 'import(window.arenaView3dUrl' in page
     assert ".server-only { display: none" in page
     data = json.loads(re.search(r"const SHARED = (\{.*?\});\n", page)

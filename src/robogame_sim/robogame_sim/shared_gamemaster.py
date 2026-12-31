@@ -215,6 +215,8 @@ def inline_scripts(page):
 def off_page(name, why):
     """A tab's own page, greyed out, saying why it does not work here."""
     page = inline_scripts(shared_editor.read(name))
+    if "/three/" in page:
+        page = shared_editor.web_three(page)
     head = one(page, r"<head(?:\s[^>]*)?>", name)
     page = page.replace(head, head + "\n" + OFF_SHIM, 1)
     body = one(page, r"<body(?:\s[^>]*)?>", name)

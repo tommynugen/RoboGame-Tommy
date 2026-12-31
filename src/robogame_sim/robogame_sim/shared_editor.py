@@ -18,9 +18,9 @@ the page itself is the same as the Gamemaster's, and a file built again
 after the editor changes has the changes. It turns a dropped STL into a
 part as add_part in arena_layout.py does. The ramp and platform checks,
 the sim and renaming or deleting parts are left out, since they need the
-Gamemaster: a layout is checked when it is opened there. three.js still
-comes from unpkg.com, so the 3D view needs the internet; the top view
-does not.
+Gamemaster: a layout is checked when it is opened there. With no app to
+serve it, three.js comes from unpkg.com here, so the 3D view needs the
+internet; the top view does not.
 """
 
 import base64
@@ -32,6 +32,8 @@ from robogame_sim import arena_layout
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 FILE_NAME = "robogame-arena-editor.html"
+# The version in the app's own three folder.
+THREE_URL = "https://unpkg.com/three@0.160.0"
 
 # Answers the page's /api/ requests from what is in the page, and keeps
 # saved layouts in the browser's localStorage.
@@ -306,9 +308,16 @@ def swap(page, old, new):
     """Replaces the one place old is in the page, so a change to the
     editor that moves it fails the build, not the page."""
     if page.count(old) != 1:
-        raise ValueError(f"arena_editor.html has {page.count(old)} of "
-                         f"{old!r}, not one")
+        raise ValueError(f"the page has {page.count(old)} of {old!r}, "
+                         "not one")
     return page.replace(old, new)
+
+
+def web_three(page):
+    """The page with three.js from unpkg.com, not from the app."""
+    page = swap(page, '"/three/three.module.js"',
+                f'"{THREE_URL}/build/three.module.js"')
+    return swap(page, '"/three/addons/"', f'"{THREE_URL}/examples/jsm/"')
 
 
 def mesh_files(info):
@@ -343,7 +352,7 @@ def build():
     shim = SHIM.replace("SHARED_DATA", inline_js(
         json.dumps(data, separators=(",", ":"))), 1)
 
-    page = read("arena_editor.html")
+    page = web_three(read("arena_editor.html"))
     page = swap(page, "<title>", "<title>RoboGame ")
     page = swap(page, "</head>", STYLE + "</head>")
     page = swap(page, "<body>\n", "<body>\n" + NOTE)

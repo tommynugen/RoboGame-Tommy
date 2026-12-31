@@ -543,8 +543,8 @@ floor tiles too, instead of only on whole squares">Half squares <kbd>H</kbd>
 
 <script type="importmap">
 { "imports": {
-  "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
-  "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+  "three": "/three/three.module.js",
+  "three/addons/": "/three/addons/"
 } }
 </script>
 <script src="arena_draw.js"></script>
@@ -2159,15 +2159,14 @@ async function restorePart(archived, part, cad) {
   buildTools();
   buildParts();
   render();
-  // three.js comes from unpkg.com, so the 3D view needs the internet once;
-  // the top view works without it.
+  // The top view works without three.js, as in the shared editor offline.
   import("./arena_view3d.js").then(({ create, icon }) => {
     window.arenaIcon = icon;
     window.arena3d = create(document.getElementById("view3d"));
     render();
   }).catch(error => {
     document.getElementById("note3d").textContent =
-      `No 3D view: three.js did not load from unpkg.com (${error.message}).`;
+      `No 3D view: three.js did not load (${error.message}).`;
   });
   updateCommand();
   try {

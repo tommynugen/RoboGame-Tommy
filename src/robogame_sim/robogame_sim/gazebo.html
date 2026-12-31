@@ -81,8 +81,8 @@
 </style>
 <script type="importmap">
 { "imports": {
-  "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
-  "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+  "three": "/three/three.module.js",
+  "three/addons/": "/three/addons/"
 } }
 </script>
 </head>
@@ -361,7 +361,9 @@ async function poll() {
   if (connected) {
     label.textContent = `${state.world}: ${state.paused ? "paused" : "running"}`;
     label.className = state.paused ? "warn" : "good";
-    $("clock").textContent = `${state.sim_time.toFixed(1)} s · ` +
+    // No time yet in the moment between the scene and Gazebo's first stats.
+    $("clock").textContent = state.sim_time === null ? "" :
+      `${state.sim_time.toFixed(1)} s · ` +
       `${Math.round(state.rtf * 100)}% real time`;
     $("play").hidden = !state.paused;
     $("pause").hidden = state.paused;
