@@ -2109,9 +2109,15 @@ same tools, keys and checks: click or drag on a floor tile or a module to
 place the tool's module there (seen see-through first, red where it does
 not fit), on any module's top to stack on it, and right-click to take the
 top module off. Right-drag turns the view, middle-drag moves it and the
-wheel zooms. Modules the checks find a problem with glow red. The 3D view
-loads three.js 0.160 from unpkg.com, so it needs the internet when the
-page opens; without it the page says so and the top view works as before.
+wheel zooms. Modules the checks find a problem with glow red. The app
+serves three.js 0.160 itself, from `robogame_sim/three`, so the 3D view
+and the Gazebo tab need no internet.
+
+Checked 2026-12-31 on an Arch laptop, in the `robogame` box with no
+network but the loopback: tests (513 passed, 2 skipped), and in headless
+Chromium the editor drew test4 in 3D, the app launched it in Gazebo with
+robot 1 chasing robot 2, and the Gazebo tab drew both robots, paused,
+played and stopped the sim. The pages asked no other host for anything.
 
 The 3D view fills its column at any window size: square beside the top
 view (never taller than the window), and the window's full height when
@@ -2221,7 +2227,7 @@ The file has the saved layouts as starting points, the module sizes and
 the CAD meshes in it, so build it again after adding parts or changing the
 editor. Without the Gamemaster there are no ramp and platform checks, sim,
 or renaming and deleting parts; the checks run once the layout is
-imported. The 3D view gets
+imported. The 3D view in this file, unlike the app's, gets
 three.js from unpkg.com, so it needs the internet; the top view does not.
 Without the app, `python3 -m robogame_sim.shared_editor OUT.html` from
 `src/robogame_sim` writes the same file.

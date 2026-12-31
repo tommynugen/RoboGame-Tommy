@@ -16,7 +16,9 @@ setup(
                                  'upkeep.html', 'chase.html', 'setup.html',
                                  'teams.html', 'signup.html', 'live.html',
                                  'gazebo.html', 'howto.html', 'sim.html',
-                                 'robot_lab.html', 'scoring.html']},
+                                 'robot_lab.html', 'scoring.html',
+                                 'three/LICENSE', 'three/*.js',
+                                 'three/addons/*/*.js']},
     data_files=[
         ('share/ament_index/resource_index/packages',
             ['resource/' + package_name]),

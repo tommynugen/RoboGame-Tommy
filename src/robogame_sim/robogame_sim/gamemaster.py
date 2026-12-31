@@ -109,6 +109,14 @@ SHELL = os.path.join(HERE, "gamemaster.html")
 DRAW = os.path.join(HERE, "arena_draw.js")
 DIALOGS = os.path.join(HERE, "dialogs.js")
 CONTROLS = os.path.join(HERE, "controls.js")
+# three.js 0.160.0 (MIT) for the 3D pages, kept here so they need no
+# internet: each file by the path the pages' import maps ask for.
+THREE = os.path.join(HERE, "three")
+THREE_FILES = {
+    "/three/" + os.path.relpath(os.path.join(folder, name), THREE).replace(
+        os.sep, "/"): os.path.join(folder, name)
+    for folder, _, names in os.walk(THREE) for name in names
+    if name.endswith(".js")}
 LOGS_PAGE = os.path.join(HERE, "app_log.html")
 VISION_PAGE = os.path.join(HERE, vision_tab.PAGE_NAME)
 UPKEEP_PAGE = os.path.join(HERE, "upkeep.html")
@@ -271,6 +279,9 @@ def handler(console=None, sim=None, book=None, bridge=None, vision=None,
                 return self.file(CONTROLS, "text/javascript; charset=utf-8")
             if path == "/arena_view3d.js":
                 return self.file(arena_editor.VIEW3D,
+                                 "text/javascript; charset=utf-8")
+            if path in THREE_FILES:
+                return self.file(THREE_FILES[path],
                                  "text/javascript; charset=utf-8")
             if path == "/logs":
                 return self.file(LOGS_PAGE, HTML)
